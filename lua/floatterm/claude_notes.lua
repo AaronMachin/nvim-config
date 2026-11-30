@@ -104,6 +104,36 @@ local SCHEMA = {
   required = { "title", "summary", "now", "hashtags", "tasks", "links", "decisions", "details", "for_you", "mark" },
 }
 
+-- An Ask (lua/floatterm/asks) is a short question and answer, not a piece of work, so
+-- its run is asked for an answer card instead: the latest question, a one-line answer
+-- and what A might ask next. The box under the tab bar draws it (M.render's opts.ask).
+local ASK_INSTRUCTIONS = [[
+You keep a short answer card for a developer about an Ask: a Claude Code session they opened in one of their terminal tabs to ask about their sessions and work (where something is, whether something got done, which session did what). You are given the current card and the latest turn of the session: the user's prompt, Claude's replies, and the tools Claude ran with short results. Reply with the updated card as data in the given schema:
+
+- title: a short title for what the Ask is about, e.g. "Authorizer spec". Keep it stable between turns unless the question changed.
+- question: the developer's latest question, in their words, on one line.
+- answer: Claude's answer to it in one short line. Start with "Yes:" or "No:" for a yes-or-no question, or "Here:" when the answer says where something is, e.g. "Yes: all three are in commit c0495dc on SD-537. Two things still wait on you." Otherwise just the answer. "" while there's no answer yet.
+- follow_ups: up to 2 short questions the developer is likely to ask next, in their own voice, e.g. "what's still waiting on me?". None when nothing obvious follows.
+- now: a few words on what Claude is doing right now.
+- for_you: about the latest turn only. If it ended with something the developer needs to look at or act on (a question for them, something it couldn't find), one short line saying what. Otherwise "".
+- mark: about the latest turn only. "done" when the turn answered the question, "review" when it ended waiting on the developer, "none" when neither fits.
+
+Never invent a commit, ticket or place that isn't in the input. No emoji. UK English.]]
+
+local ASK_SCHEMA = {
+  type = "object",
+  properties = {
+    title = { type = "string" },
+    question = { type = "string" },
+    answer = { type = "string" },
+    follow_ups = { type = "array", items = { type = "string" }, maxItems = 2 },
+    now = { type = "string" },
+    for_you = { type = "string" },
+    mark = { type = "string", enum = { "done", "review", "blocked", "parked", "none" } },
+  },
+  required = { "title", "question", "answer", "follow_ups", "now", "for_you", "mark" },
+}
+
 -- Symbols one cell wide in any font (emoji aren't, and don't line up). The \u{f...}
 -- ones are Nerd Font glyphs, which NvChad needs anyway.
 local SYMBOLS = {
@@ -258,6 +288,12 @@ local function set_highlights()
   set(REF_HL, { fg = p.blue })
   set("FloatTermNotesButton", { bg = p.pill })
   set("FloatTermNotesKeyCap", { fg = p.ink, bg = p.amber, bold = true })
+  -- An Ask's answer card: the verdict its answer starts with, its marks and keys.
+  set("FloatTermNotesYes", { fg = p.green, bold = true })
+  set("FloatTermNotesNo", { fg = p.red, bold = true })
+  set("FloatTermNotesHere", { fg = p.blue, bold = true })
+  set("FloatTermNotesAskMark", { fg = p.purple, bold = true })
+  set("FloatTermNotesKeyHint", { fg = p.amber, bold = true })
 end
 set_highlights()
 vim.api.nvim_create_autocmd("ColorScheme", {
@@ -343,6 +379,10 @@ function M.normalise(data)
     links = {},
     decisions = lines_of(data.decisions),
     details = lines_of(data.details),
+    -- An Ask's answer card (ASK_SCHEMA).
+    question = one_line(data.question),
+    answer = one_line(data.answer),
+    follow_ups = vim.list_slice(lines_of(data.follow_ups), 1, 2),
   }
   for _, tag in ipairs(type(data.hashtags) == "table" and data.hashtags or {}) do
     tag = text(tag):gsub("^#+", ""):gsub("%s+", "-")
@@ -562,6 +602,13 @@ end
 --   part_of      { name, uid }: the tab this one sits under (lua/floatterm/groups)
 --   workstreams  the tabs under this one, each { uid, name, status, needs_you, now,
 --                percent, done, total, tasks } (lua/floatterm/groups M.dossier_opts)
+--   found        in the box, what the tab offered you, each { text, note, acted,
+--                index } (lua/floatterm/remote M.found_rows): a { kind = "found",
+--                index, line, col, end_col } target each
+--   only_found   in the box, only what the tab found, for a tab without a summary
+--   ask          in the box, an Ask's answer card instead of the dossier: { question,
+--                closes_in, kept } (lua/floatterm/asks M.card), with a { kind =
+--                "follow_up", text, line, col, end_col } target per follow-up
 function M.render(data, opts)
   opts = opts or {}
   data = M.normalise(data)
@@ -613,6 +660,112 @@ function M.render(data, opts)
     local label = spec[1] .. " " .. spec[2]
     local rule = string.rep("─", math.max(0, width - 2 - width_of(label)))
     add(compose { { label, spec[3] }, { rule ~= "" and (" " .. rule) or "", RULE_HL } })
+  end
+
+  local function rule()
+    add(compose { { string.rep("─", math.max(1, width - 2)), RULE_HL } })
+  end
+  -- A line of words with one key in it picked out, e.g. "click one, or f for...". Cut
+  -- plain when it doesn't fit.
+  local function with_key(before, key, after)
+    local whole = before .. key .. after
+    if width_of(whole) > width - 1 then
+      add(compose { { fit(whole, width - 1), "Comment" } })
+    else
+      add(compose { { before, "Comment" }, { key, "FloatTermNotesKeyHint" }, { after, "Comment" } })
+    end
+  end
+  -- What the tab offered you (opts.found, from lua/floatterm/remote M.found_rows):
+  -- "Found", a ↗ line for each that a click acts on, and how to bring the pop-up back.
+  -- Returns whether there was anything.
+  local function found_section()
+    local found = opts.found or {}
+    if #found == 0 then
+      return false
+    end
+    add(compose { { "Found", "Comment" } })
+    for i, entry in ipairs(found) do
+      local note = entry.note ~= "" and (" · " .. entry.note) or ""
+      local label = fit(entry.text, math.max(1, width - 3 - width_of(note)))
+      local row = #lines
+      local line = compose {
+        { "↗ ", "FloatTermNotesAskMark" },
+        { label, entry.acted and "Comment" or LINK_HL },
+        { note, "Comment" },
+      }
+      add(line)
+      table.insert(targets, { kind = "found", index = entry.index or i, line = row, col = 1, end_col = #line })
+    end
+    with_key("click one, or ", "f", " for the Found pop-up")
+    return true
+  end
+
+  -- An Ask's box (opts.ask: { question, closes_in, kept }): the latest question, the
+  -- answer on a line or so with its Yes, No or Here coloured, what it found, the
+  -- follow-ups to send with a click or n, and when it closes. The last line is the
+  -- footer.
+  if box and opts.ask then
+    local question = data.question ~= "" and data.question or one_line(opts.ask.question)
+    if question ~= "" then
+      for i, line in ipairs(wrap_most(question, width, " ❝ ", "   ", 2)) do
+        local row = #lines
+        if i == 1 then
+          highlight(row, 1, 1 + #"❝", "FloatTermNotesAskMark")
+        end
+        highlight(row, i == 1 and #" ❝ " or 3, #line, TITLE_HL)
+        add(line)
+      end
+    end
+    local answer = data.answer ~= "" and data.answer or data.now
+    if answer ~= "" then
+      local verdict = answer:match "^(%a+):"
+      local group = verdict
+        and ({ Yes = "FloatTermNotesYes", No = "FloatTermNotesNo", Here = "FloatTermNotesHere" })[verdict]
+      if group then
+        highlight(#lines, 1, 2 + #verdict, group)
+      end
+      for _, line in ipairs(wrap_most(answer, width, " ", " ", 3)) do
+        add(line)
+      end
+    end
+    if #(opts.found or {}) > 0 then
+      rule()
+      found_section()
+    end
+    if #data.follow_ups > 0 then
+      rule()
+      with_key("Ask next · click, or ", "n", " to pick")
+      for _, follow_up in ipairs(data.follow_ups) do
+        local row = #lines
+        local line = compose { { "› ", "FloatTermNotesAskMark" }, { fit(follow_up, width - 3), LINK_HL } }
+        add(line)
+        table.insert(targets, { kind = "follow_up", text = follow_up, line = row, col = 1, end_col = #line })
+      end
+    end
+    local footer_from = #lines
+    if opts.status == "needs_you" or opts.needs_you ~= nil then
+      local message = text(opts.needs_you):gsub("%s+", " ")
+      add(compose {
+        { fit("● needs you" .. (message ~= "" and (" · " .. message) or ""), width - 1), "FloatTermNotesAsking" },
+      })
+    elseif opts.status == "working" then
+      add(compose { { "◌ working", "Comment" } })
+    elseif opts.status == "done" then
+      local left = opts.ask.kept and "✓ done · kept · "
+        or opts.ask.closes_in and ("✓ done · closes in " .. opts.ask.closes_in .. " · ")
+        or "✓ done · "
+      with_key(left, "p", opts.ask.kept and " let it close" or " keep")
+    end
+    return lines, highlights, targets, #lines - footer_from
+  end
+
+  -- A tab's box starts with what it found, then the summary. A tab with no summary
+  -- (a shell, say) gets a box of only what it found (opts.only_found).
+  if box and opts.only_found then
+    found_section()
+    return lines, highlights, targets, 0
+  elseif box and found_section() then
+    rule()
   end
 
   -- Header: the ticket key as a badge and the title, the tab this sits under, the state
@@ -1127,6 +1280,12 @@ function M.text(data)
   if data.summary ~= "" then
     vim.list_extend(lines, vim.split(data.summary, "\n", { plain = true }))
   end
+  if data.question ~= "" then
+    table.insert(lines, "Question: " .. data.question)
+  end
+  if data.answer ~= "" then
+    table.insert(lines, "Answer: " .. data.answer)
+  end
   if data.now ~= "" then
     table.insert(lines, "Now: " .. data.now)
   end
@@ -1162,6 +1321,7 @@ function M.text(data)
       return "- " .. item
     end, items)
   end
+  section("Ask next", bullets(data.follow_ups))
   section("Decisions", bullets(data.decisions))
   section("Details", bullets(data.details))
   return table.concat(lines, "\n")
@@ -1666,6 +1826,8 @@ end
 
 function run(record)
   local id, note_id = record.id, record.note_id
+  -- An Ask gets its answer card rather than the dossier.
+  local for_ask = require("floatterm.asks").is_ask(record)
   state[id].running = true
 
   -- The answer: written only if the run may still write this note.
@@ -1718,17 +1880,21 @@ function run(record)
       return finished(id)
     end
     local current = vim.trim(read_notes(path))
-    local input =
-      redact("Current dossier:\n" .. (current ~= "" and current or "(empty)") .. "\n\nLatest turn:\n" .. turn)
+    local input = redact(
+      (for_ask and "Current card:\n" or "Current dossier:\n")
+        .. (current ~= "" and current or "(empty)")
+        .. "\n\nLatest turn:\n"
+        .. turn
+    )
     local model = settings.get "claude_notes_model"
     local command = {
       "claude",
       "-p",
-      "Update the dossier from the turn below.",
+      for_ask and "Update the answer card from the turn below." or "Update the dossier from the turn below.",
       "--model",
       MODELS[model] and model or "haiku",
       "--system-prompt",
-      INSTRUCTIONS,
+      for_ask and ASK_INSTRUCTIONS or INSTRUCTIONS,
       "--tools",
       "",
       "--safe-mode",
@@ -1736,7 +1902,7 @@ function run(record)
       "--output-format",
       "json",
       "--json-schema",
-      vim.json.encode(SCHEMA),
+      vim.json.encode(for_ask and ASK_SCHEMA or SCHEMA),
     }
     local opts = {
       cwd = record.cwd or vim.uv.cwd(),

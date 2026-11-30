@@ -626,6 +626,103 @@ describe("Claude's notes", function()
       assert.equals(4, footer)
       assert.equals(" s: full view", lines[#lines - 2])
     end)
+
+    -- What a tab offered (lua/floatterm/remote found_rows).
+    local found = {
+      { text = "tab 17  Platform PR review", note = "open" },
+      { text = "plan.md", note = "", acted = "copied" },
+    }
+
+    local function of_kind(targets, kind)
+      return vim.tbl_filter(function(t)
+        return t.kind == kind
+      end, targets)
+    end
+
+    it("draws Found at the top of a tab's box, with a click target per line and the f hint", function()
+      local lines, _, targets = cn.render(dossier(), { width = 38, status = "working", box = true, found = found })
+      assert.same({
+        " Found",
+        " ↗ tab 17  Platform PR review · open",
+        " ↗ plan.md",
+        " click one, or f for the Found pop-up",
+        " " .. string.rep("─", 36),
+        "  SD-494  Console partner sign-in for",
+      }, vim.list_slice(lines, 1, 6))
+      local hits = of_kind(targets, "found")
+      assert.same({ 1, 2 }, vim.tbl_map(function(t)
+        return t.index
+      end, hits))
+      assert.same({ 1, 2 }, vim.tbl_map(function(t)
+        return t.line
+      end, hits))
+      -- Nothing found, no Found.
+      lines = cn.render(dossier(), { width = 38, status = "working", box = true, found = {} })
+      assert.equals("  SD-494  Console partner sign-in for", lines[1])
+    end)
+
+    it("draws an Ask's box as an answer card", function()
+      local rule = " " .. string.rep("─", 42)
+      local data = {
+        title = "Review points",
+        question = "did the review points get done?",
+        answer = "Yes: all three are in commit c0495dc.",
+        follow_ups = { "what's still waiting on me?", "who reviewed it?" },
+      }
+      local lines, highlights, targets, footer = cn.render(data, {
+        width = 44,
+        status = "done",
+        box = true,
+        found = { found[1] },
+        ask = { closes_in = "3h 40m" },
+      })
+      assert.same({
+        " ❝ did the review points get done?",
+        " Yes: all three are in commit c0495dc.",
+        rule,
+        " Found",
+        " ↗ tab 17  Platform PR review · open",
+        " click one, or f for the Found pop-up",
+        rule,
+        " Ask next · click, or n to pick",
+        " › what's still waiting on me?",
+        " › who reviewed it?",
+        " ✓ done · closes in 3h 40m · p keep",
+      }, lines)
+      assert.equals(1, footer)
+      -- The verdict word in its colour.
+      local yes = vim.tbl_filter(function(h)
+        return h.line == 1 and h.col == 1 and h.end_col == 5
+      end, highlights)
+      assert.equals("FloatTermNotesYes", yes[1] and yes[1].group)
+      assert.same({ { 1, 4 } }, vim.tbl_map(function(t)
+        return { t.index, t.line }
+      end, of_kind(targets, "found")))
+      assert.same(
+        { { "what's still waiting on me?", 8 }, { "who reviewed it?", 9 } },
+        vim.tbl_map(function(t)
+          return { t.text, t.line }
+        end, of_kind(targets, "follow_up"))
+      )
+      -- Kept, still working, and before it has follow-ups or anything found.
+      lines = cn.render(data, { width = 44, status = "done", box = true, ask = { kept = true } })
+      assert.equals(" ✓ done · kept · p let it close", lines[#lines])
+      data.follow_ups = nil
+      lines = cn.render(data, { width = 44, status = "working", box = true, ask = {} })
+      assert.same({
+        " ❝ did the review points get done?",
+        " Yes: all three are in commit c0495dc.",
+        " ◌ working",
+      }, lines)
+      -- The question the Ask started with until the summary has one.
+      lines = cn.render({ answer = "Here: in docs/spec.md" }, {
+        width = 44,
+        status = "done",
+        box = true,
+        ask = { question = "where's the spec?", closes_in = "4h" },
+      })
+      assert.equals(" ❝ where's the spec?", lines[1])
+    end)
   end)
 
   describe("the plain-text copy", function()
@@ -887,6 +984,37 @@ exit "$(cat "$L/code")"]]):format(log)
       for name in vim.fs.dir(notes.dir()) do
         assert.is_nil(name:find "%.tmp$", name)
       end
+    end)
+
+    it("asks an Ask's summary run for question, answer and follow-ups", function()
+      local ask = claude_tab { ask = true }
+      cn.refresh(ask)
+      idle(ask)
+      local args = H.read(log .. "/args")
+      for _, word in ipairs { '"question"', '"answer"', '"follow_ups"', '"mark"', "Yes:" } do
+        assert.truthy(args:find(word, 1, true), word)
+      end
+      assert.is_nil(args:find('"tasks"', 1, true))
+      -- An ordinary tab's run is asked for the dossier.
+      local plain = claude_tab { note_id = "20261029-plain" }
+      cn.refresh(plain)
+      idle(plain)
+      args = H.read(log .. "/args")
+      assert.truthy(args:find('"tasks"', 1, true))
+      assert.is_nil(args:find('"follow_ups"', 1, true))
+      -- What comes back reads as an Ask's, with no more than two follow-ups, and its
+      -- plain-text copy has them.
+      local data = cn.normalise {
+        question = "did it get done?",
+        answer = "Yes: in c0495dc",
+        follow_ups = { "who reviewed it?", "what's left?", "a third" },
+      }
+      assert.equals("did it get done?", data.question)
+      assert.equals("Yes: in c0495dc", data.answer)
+      assert.same({ "who reviewed it?", "what's left?" }, data.follow_ups)
+      local text = cn.text(data)
+      assert.truthy(text:find("Question: did it get done?\nAnswer: Yes: in c0495dc", 1, true), text)
+      assert.truthy(text:find("Ask next\n- who reviewed it?\n- what's left?", 1, true), text)
     end)
 
     it("writes a summary for a Claude tab whose notes pane is closed, giving it a note", function()

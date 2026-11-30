@@ -85,6 +85,8 @@ local function set_highlights()
   api.nvim_set_hl(0, "FloatTermTree", { link = "FloatBorder", default = true })
   api.nvim_set_hl(0, "FloatTermNumber", { link = "IncSearch", default = true })
   api.nvim_set_hl(0, "FloatTermHintKey", { link = "Function", default = true })
+  -- ↗: something the tab found that you haven't acted on.
+  api.nvim_set_hl(0, "FloatTermFound", { link = "Statement", default = true })
   api.nvim_set_hl(0, "FloatTermHintBorder", { link = "Function", default = true })
   require("floatterm.marks").set_highlights()
 end
@@ -293,9 +295,15 @@ local function vertical_tab(record, row)
   if offered then
     table.insert(second, { " " .. offered, nil })
   end
-  -- A kept Ask leads its name with its A number and 📌.
+  -- A kept Ask leads its name with its A number and 📌, and ↗ comes before it while
+  -- something the tab found hasn't been acted on (lua/floatterm/remote).
   local kept = record.ask_kept and require("floatterm.numbers").label(record)
-  table.insert(second, { " · " .. (kept and (kept .. " 📌 ") or "") .. name, "FloatTermWorking" })
+  local found = require("floatterm.remote").found_marker(record)
+  table.insert(second, { " · ", "FloatTermWorking" })
+  if found then
+    table.insert(second, { found .. " ", "FloatTermFound" })
+  end
+  table.insert(second, { (kept and (kept .. " 📌 ") or "") .. name, "FloatTermWorking" })
   -- A tab marked done (lua/floatterm/marks) in the dim colour all over.
   local marks = require "floatterm.marks"
   if marks.is_done(record) then
@@ -442,6 +450,10 @@ local function horizontal_tab(record, level, cap, row)
   if offered then
     table.insert(chunks, 2, { " " .. offered, nil })
   end
+  local found = require("floatterm.remote").found_marker(record)
+  if found then
+    table.insert(chunks, 2, { " " .. found, "FloatTermFound" })
+  end
   local decided = record.kind == "claude" and require("floatterm.decisions").count(record) or 0
   if decided > 0 then
     table.insert(chunks, 2, { " ◆ " .. decided, "FloatTermNeedsYou" })
@@ -576,15 +588,31 @@ end
 -- its footer. nil for a tab without one (a shell, or a Claude tab before its first
 -- summary).
 function M.summary_lines(record, width)
-  if not (record and record.kind == "claude" and record.note_id) then
+  if not record or record.kind == "group" then
     return nil
   end
+  -- What it found (lua/floatterm/remote) and an Ask's closing clock change the box
+  -- without its files changing.
+  local found = require("floatterm.remote").found_rows(record)
+  local changing = vim.json.encode { found, require("floatterm.asks").card(record) or vim.NIL }
   local notes = require "floatterm.notes"
-  local paths = notes.paths(record)
-  local json = vim.uv.fs_stat(paths.claude_json)
-  local md = vim.uv.fs_stat(paths.claude)
+  local paths = record.kind == "claude" and record.note_id and notes.paths(record)
+  local json = paths and vim.uv.fs_stat(paths.claude_json)
+  local md = paths and vim.uv.fs_stat(paths.claude)
   if not (json or (md and md.size > 0)) then
-    return nil
+    -- No summary yet: a box of what it found, when it found something.
+    if #found == 0 then
+      return nil
+    end
+    local key = table.concat({ "found", record.buf, width, changing }, "|")
+    if not (summary_cache and summary_cache.key == key) then
+      local lines, highlights, targets, footer = require("floatterm.claude_notes").render(
+        {},
+        { width = width, box = true, found = found, only_found = true }
+      )
+      summary_cache = { key = key, lines = lines, highlights = highlights, targets = targets, footer = footer }
+    end
+    return summary_cache.lines, summary_cache.highlights, summary_cache.targets, summary_cache.footer
   end
   local key = table.concat({
     record.note_id,
@@ -593,6 +621,7 @@ function M.summary_lines(record, width)
     tostring(record.needs_you_message),
     json and json.mtime.sec .. "." .. json.mtime.nsec or "",
     md and md.mtime.sec .. "." .. md.mtime.nsec or "",
+    changing,
   }, "|")
   if not (summary_cache and summary_cache.key == key) then
     local lines, highlights, targets, footer = notes.claude_preview(record.note_id, width, record, true)
@@ -1042,6 +1071,15 @@ local function hint_rows(record, width)
   if require("floatterm.asks").is_ask(record) then
     table.insert(keys, { "p", record.ask_kept and "let it close" or "keep" })
   end
+  -- What it offered you (lua/floatterm/remote), and an Ask's follow-ups once it has
+  -- answered.
+  local found = type(record.found) == "table" and #record.found or 0
+  if found > 0 then
+    table.insert(keys, { "f", ("what it found (%d)"):format(found) })
+  end
+  if record.status == "done" and #require("floatterm.asks").follow_ups(record) > 0 then
+    table.insert(keys, { "n", "ask a follow-up" })
+  end
   if choosing_mark then
     -- `t` is waiting for its second key: the labels instead.
     keys = {}
@@ -1375,6 +1413,33 @@ function M.map_bar_keys(buf)
       M.redraw()
     end
   end, "tab bar keep this Ask, or let it close")
+  -- f brings back the pop-up for what the tab offered you; Esc there comes back here.
+  map("f", function()
+    local record = selected_record()
+    if record and type(record.found) == "table" and #record.found > 0 then
+      require("floatterm.remote").show_found(record.buf, function()
+        M.enter_at(record)
+      end)
+    end
+  end, "tab bar what this tab found")
+  -- n picks one of an Ask's follow-ups and sends it to the Ask.
+  map("n", function()
+    local record = selected_record()
+    local asks = require "floatterm.asks"
+    local follow_ups = record and asks.follow_ups(record) or {}
+    if #follow_ups == 0 then
+      return
+    end
+    if record.status ~= "done" then
+      vim.notify("floatterm: Claude hasn't finished answering this Ask yet", vim.log.levels.INFO)
+      return
+    end
+    vim.ui.select(follow_ups, { prompt = "Ask next" }, function(choice)
+      if choice then
+        asks.send_follow_up(record.buf, choice)
+      end
+    end)
+  end, "tab bar send one of this Ask's follow-ups")
   map("za", function()
     local record = selected_record()
     local folded = record and require("floatterm.groups").toggle_fold(record.buf)
@@ -1577,15 +1642,26 @@ local function on_click()
         0,
         cell - left - 1
       )
-      local fold
+      local hit
       for _, target in ipairs(shown.targets or {}) do
-        if target.kind == "fold" and target.line == line and col >= target.col and col < target.end_col then
-          fold = target.name
+        if target.line == line and col >= target.col and col < target.end_col then
+          hit = target
         end
       end
       swallow_release = true
       vim.schedule(function()
-        require("floatterm.notes").read_claude { record = shown.record, fold = fold }
+        if hit and hit.kind == "found" then
+          -- A ↗ line: goes to the tab, opens the session, or offers the file again.
+          require("floatterm.remote").act_on_found(shown.record.buf, hit.index)
+        elseif hit and hit.kind == "follow_up" then
+          -- One of an Ask's follow-ups: sent to it.
+          require("floatterm.asks").send_follow_up(shown.record.buf, hit.text)
+        elseif shown.record.kind == "claude" then
+          require("floatterm.notes").read_claude {
+            record = shown.record,
+            fold = hit and hit.kind == "fold" and hit.name or nil,
+          }
+        end
       end)
       return ""
     end

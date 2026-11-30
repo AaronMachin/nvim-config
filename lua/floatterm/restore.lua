@@ -432,6 +432,8 @@ local function snapshot()
       ask_replied_at = record.ask_replied_at,
       ask_started_at = record.ask_started_at,
       ask_kept = record.ask_kept,
+      -- What the tab offered you (lua/floatterm/remote), kept under Found.
+      found = record.found,
     }
     if record.kind == "group" then
       tab.notes_on, tab.note_id = nil, nil
@@ -631,6 +633,7 @@ local function placed(tab)
     ask_replied_at = tab.ask_replied_at or vim.NIL,
     ask_started_at = tab.ask_started_at or vim.NIL,
     ask_kept = tab.ask_kept or vim.NIL,
+    found = type(tab.found) == "table" and tab.found or vim.NIL,
   }
 end
 
@@ -716,6 +719,7 @@ local function reopen(tab, report)
     ask_replied_at = tab.ask_replied_at or vim.NIL,
     ask_started_at = tab.ask_started_at or vim.NIL,
     ask_kept = tab.ask_kept or vim.NIL,
+    found = type(tab.found) == "table" and tab.found or vim.NIL,
     note_id = tab.note_id or vim.NIL,
     notes_on = tab.notes_on or vim.NIL,
     title = tab.title or vim.NIL,

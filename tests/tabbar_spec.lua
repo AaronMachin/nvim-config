@@ -865,6 +865,160 @@ describe("tab bar", function()
         assert.is_nil(line:find "^p ")
       end
     end)
+
+    describe("what a tab found, and an Ask's answer card", function()
+      local remote
+
+      before_each(function()
+        remote = require "floatterm.remote"
+        H.stub(remote, "ARM_MS", 0)
+      end)
+
+      -- The Found pop-up's lines, or nil when it isn't showing.
+      local function found_popup()
+        for _, win in ipairs(api.nvim_list_wins()) do
+          local config = api.nvim_win_get_config(win)
+          if config.relative ~= "" and config.title and vim.inspect(config.title):find("Found", 1, true) then
+            return api.nvim_buf_get_lines(api.nvim_win_get_buf(win), 0, -1, false)
+          end
+        end
+        return nil
+      end
+
+      local function keys_listed()
+        local listed = {}
+        for _, line in ipairs(tabbar.hint_lines()) do
+          local key = line:match "^(%S+)  "
+          if key then
+            listed[key] = true
+          end
+        end
+        return listed
+      end
+
+      -- An Ask, done, whose answer card offers two follow-ups and found `target`.
+      local function answered_ask(target)
+        local buf = ask_tab { status = "done", ask_answered_at = os.time(), note_id = "20261201-ask" }
+        H.write(
+          require("floatterm.notes").paths(ft.record(buf)).claude_json,
+          vim.json.encode {
+            title = "Review points",
+            question = "did it get done?",
+            answer = "Yes: in c0495dc",
+            follow_ups = { "who reviewed it?", "what's left?" },
+          }
+        )
+        ft.update(buf, { found = { { kind = "tab", target = ft.record(target).uid, label = "steward" } } })
+        return buf
+      end
+
+      -- What was typed into a tab's terminal, as { job, text }.
+      local function capture_sends()
+        local sent = {}
+        H.stub(vim.fn, "chansend", function(job, text)
+          table.insert(sent, { job, text })
+          return #text
+        end)
+        return sent
+      end
+
+      it("shows ↗ until you act on a found offer", function()
+        local target = H.sleep_tab { label = "steward" }
+        local asking = H.sleep_tab { label = "asking" }
+        local text = table.concat(draw(), "\n")
+        assert.is_nil(text:find("↗", 1, true), text)
+        ft.update(asking, { found = { { kind = "tab", target = ft.record(target).uid, label = "steward" } } })
+        text = table.concat(draw(), "\n")
+        assert.truthy(text:find("· ↗ asking", 1, true), text)
+        -- f on the selected tab brings the Found pop-up back; g there goes.
+        tabbar.enter()
+        assert.equals(asking, tabbar.selected().buf)
+        assert.truthy(keys_listed().f, vim.inspect(tabbar.hint_lines()))
+        press "f"
+        assert.truthy(found_popup(), "no Found pop-up")
+        press "g"
+        assert.equals(target, ft.current_buf())
+        assert.equals("went", ft.record(asking).found[1].acted)
+        text = table.concat(draw(), "\n")
+        assert.is_nil(text:find("↗", 1, true), text)
+        -- No f on a tab that found nothing.
+        tabbar.enter()
+        assert.is_nil(keys_listed().f, vim.inspect(tabbar.hint_lines()))
+      end)
+
+      it("f and n on a selected Ask", function()
+        local target = H.sleep_tab { label = "steward" }
+        local buf = answered_ask(target)
+        draw()
+        tabbar.enter()
+        assert.equals(buf, tabbar.selected().buf)
+        local listed = keys_listed()
+        assert.truthy(listed.f and listed.n, vim.inspect(tabbar.hint_lines()))
+        press "f"
+        local lines = found_popup()
+        assert.truthy(lines, "no Found pop-up")
+        assert.truthy(vim.tbl_contains(lines, "  Esc  Stay here"), vim.inspect(lines))
+        -- Esc goes back to the bar, the Ask still selected.
+        press "<Esc>"
+        assert.equals(tabbar.window(), api.nvim_get_current_win())
+        assert.equals(buf, tabbar.selected().buf)
+        local sent = capture_sends()
+        local prompts = H.answer_select "what's left?"
+        press "n"
+        assert.equals(1, #prompts)
+        assert.same({ { ft.record(buf).job, "what's left?\r" } }, sent)
+        -- Not while Claude is working in it, and n isn't offered then.
+        ft.update(buf, { status = "working" })
+        tabbar.enter()
+        assert.is_nil(keys_listed().n, vim.inspect(tabbar.hint_lines()))
+        H.capture_notify()
+        press "n"
+        assert.equals(1, #sent)
+      end)
+
+      it("clicking a Found line acts on it, and a follow-up line sends it", function()
+        local target = H.sleep_tab { label = "steward" }
+        local buf = answered_ask(target)
+        tabbar.redraw()
+        -- A click on the box's line holding `text`.
+        local function click(text)
+          local win = tabbar.summary_window()
+          assert.truthy(win, "no answer card")
+          local lines = api.nvim_buf_get_lines(api.nvim_win_get_buf(win), 0, -1, false)
+          local row, col
+          for i, line in ipairs(lines) do
+            col = line:find(text, 1, true)
+            if col then
+              row = i - 1
+              break
+            end
+          end
+          assert.truthy(row, text .. " isn't in " .. vim.inspect(lines))
+          local pos = api.nvim_win_get_position(win)
+          H.stub(vim.fn, "getmousepos", function()
+            return {
+              screenrow = pos[1] + 1 + row + 1,
+              screencol = pos[2] + 1 + vim.fn.strdisplaywidth(lines[row + 1]:sub(1, col)) + 1,
+              winid = 0,
+              line = 0,
+              column = 0,
+            }
+          end)
+          api.nvim_feedkeys(vim.keycode "<LeftMouse>", "x", false)
+        end
+        local sent = capture_sends()
+        click "who reviewed it?"
+        H.wait(1000, function()
+          return #sent > 0
+        end, "the follow-up wasn't sent")
+        assert.same({ ft.record(buf).job, "who reviewed it?\r" }, sent[1])
+        click "steward"
+        H.wait(1000, function()
+          return ft.current_buf() == target
+        end, "didn't go to the tab found")
+        assert.equals("went", ft.record(buf).found[1].acted)
+      end)
+    end)
   end)
 end)
 

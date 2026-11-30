@@ -381,6 +381,9 @@ local function claude_lines(sheet, width, record, note_id, box, full)
       workstreams = related.workstreams,
       box = box,
       full = full,
+      -- In the box, what the tab offered you (Found), and an Ask's answer card.
+      found = box and record and require("floatterm.remote").found_rows(record) or nil,
+      ask = box and record and require("floatterm.asks").card(record) or nil,
     })
     return lines, highlights, false, targets, footer
   end

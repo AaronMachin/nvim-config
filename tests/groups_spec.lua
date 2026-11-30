@@ -329,6 +329,41 @@ describe("tab groups", function()
       groups.tidy()
       assert.same({ "Asks", "ask", "x" }, names())
     end)
+
+    it("next and previous step through Asks even while Asks is folded", function()
+      local asks = require "floatterm.asks"
+      local a = H.sleep_tab { label = "a" }
+      H.sleep_tab { label = "b" }
+      local first = H.sleep_tab { label = "ask1" }
+      local last = H.sleep_tab { label = "ask2" }
+      asks.adopt(first)
+      asks.adopt(last)
+      groups.tidy()
+      assert.same({ "Asks", "ask1", "ask2", "a", "b" }, names())
+      -- Folded each time, as it is while you're on a plain tab.
+      local function fold()
+        ft.update(asks.group().buf, { children_folded = true })
+      end
+      ft.focus_buf(a)
+      fold()
+      ft.previous_tab()
+      assert.equals(last, ft.current_buf())
+      fold()
+      ft.previous_tab()
+      assert.equals(first, ft.current_buf())
+      ft.focus_buf(last)
+      fold()
+      ft.next_tab()
+      assert.equals(a, ft.current_buf())
+      -- Another folded group's tabs are still stepped over.
+      local x = H.sleep_tab { label = "x" }
+      local lead = H.sleep_tab { label = "lead" }
+      groups.set_parent(x, lead)
+      groups.toggle_fold(lead)
+      ft.focus_buf(lead)
+      ft.next_tab()
+      assert.is_not.equals(x, ft.current_buf())
+    end)
   end)
 
   describe("groups you make", function()

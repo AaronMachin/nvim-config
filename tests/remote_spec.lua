@@ -21,6 +21,17 @@ local function popup_lines()
   return nil
 end
 
+-- The Found pop-up's lines (remote.show_found), or nil when it isn't showing.
+local function found_lines()
+  for _, win in ipairs(api.nvim_list_wins()) do
+    local config = api.nvim_win_get_config(win)
+    if config.relative ~= "" and config.title and vim.inspect(config.title):find("Found", 1, true) then
+      return api.nvim_buf_get_lines(api.nvim_win_get_buf(win), 0, -1, false), win
+    end
+  end
+  return nil
+end
+
 local function settle()
   H.flush(50)
 end
@@ -251,6 +262,110 @@ describe("floatterm remote", function()
       press "<Esc>"
       assert.equals("stayed", remote.result(tab_id))
       assert.is_nil(popup_lines())
+    end)
+
+    it("keeps an offer on its tab after Esc, and f brings it back", function()
+      local asking = H.sleep_tab { label = "asking" }
+      local target = H.sleep_tab { label = "steward" }
+      ft.focus_buf(asking)
+      api.nvim_set_current_win(ft.window())
+      local id = remote.offer_tab(ft.record(asking).id, ft.record(target).uid)
+      settle()
+      press "<Esc>"
+      assert.equals("stayed", remote.result(id))
+      assert.is_nil(popup_lines())
+      local found = ft.record(asking).found
+      assert.equals(1, #found)
+      assert.same({ kind = "tab", target = ft.record(target).uid, label = "steward" }, found[1])
+      -- f (the Found pop-up) shows it again, with the same keys.
+      remote.show_found(asking)
+      local lines = found_lines()
+      assert.truthy(lines, "no Found pop-up")
+      local number = require("floatterm.numbers").label(ft.record(target))
+      assert.truthy(vim.tbl_contains(lines, ("  g    Go to tab %s (steward)"):format(number)), vim.inspect(lines))
+      press "g"
+      assert.equals(target, ft.current_buf())
+      assert.equals("went", ft.record(asking).found[1].acted)
+      -- A file too, and with several a number picks one.
+      remote.offer(ft.record(asking).id, file)
+      ft.focus_buf(asking)
+      api.nvim_set_current_win(ft.window())
+      settle()
+      press "n"
+      assert.equals(2, #ft.record(asking).found)
+      remote.show_found(asking)
+      lines = found_lines()
+      assert.truthy(lines, "no Found pop-up")
+      assert.truthy(vim.tbl_contains(lines, "  1    ↗ tab " .. number .. "  steward · open"), vim.inspect(lines))
+      assert.truthy(vim.tbl_contains(lines, "  2    ↗ plan.md"), vim.inspect(lines))
+      press "2"
+      lines = found_lines()
+      assert.truthy(lines and vim.tbl_contains(lines, "  p  Preview here"), vim.inspect(lines))
+      press "y"
+      assert.equals(vim.fn.fnamemodify(file, ":p"), vim.fn.getreg "+")
+      assert.equals("copied", ft.record(asking).found[2].acted)
+    end)
+
+    it("says so when a tab it found has closed since", function()
+      local asking = H.sleep_tab { label = "asking" }
+      ft.update(asking, { found = { { kind = "tab", target = "gone-uid", label = "steward" } } })
+      assert.same({ { text = "steward", note = "closed", index = 1 } }, remote.found_rows(ft.record(asking)))
+      api.nvim_set_current_win(ft.window())
+      remote.act_on_found(asking, 1)
+      local lines = found_lines()
+      assert.truthy(lines and vim.tbl_contains(lines, " A tab that has closed since"), vim.inspect(lines))
+      press "<Esc>"
+      assert.is_nil(found_lines())
+      assert.is_nil(ft.record(asking).found[1].acted)
+    end)
+
+    it("keeps at most 10, newest last, and restore keeps them", function()
+      local asking = H.sleep_tab { label = "asking" }
+      local files = {}
+      for i = 1, 12 do
+        files[i] = H.write(H.tmpdir("f" .. i) .. ("/f%d.md"):format(i), "x\n")
+        remote.offer(ft.record(asking).id, files[i])
+      end
+      local found = ft.record(asking).found
+      assert.equals(10, #found)
+      assert.equals("f3.md", found[1].label)
+      assert.equals("f12.md", found[10].label)
+      assert.equals("file", found[10].kind)
+      assert.equals(vim.fn.fnamemodify(files[12], ":p"), found[10].target)
+
+      -- Saved with the tab, and back after a restart (a child nvim, as restore runs once
+      -- per nvim).
+      local dir, project = H.tmpdir "tabs", H.tmpdir "project"
+      local set_path = dir .. "/" .. project:gsub("/", "%%") .. "/a.json"
+      local set = {
+        saved_at = 1,
+        folder = project,
+        tabs = {
+          {
+            kind = "shell",
+            cwd = project,
+            label = "asking",
+            found = { { kind = "file", target = files[1], label = "f1.md", acted = "copied" } },
+          },
+        },
+      }
+      H.write(set_path, vim.json.encode(set))
+      local out = H.child(
+        project,
+        [[
+        local r = require "floatterm.restore"
+        r.setup()
+        r.restore()
+        vim.wait(300, function() return false end, 20)
+        r.save()
+        io.stdout:write(vim.json.encode(require("floatterm").tabs()[1].found))
+      ]],
+        { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
+      )
+      local ok, back = pcall(vim.json.decode, out)
+      assert(ok, out)
+      assert.same(set.tabs[1].found, back)
+      assert.same(set.tabs[1].found, vim.json.decode(H.read(set_path)).tabs[1].found)
     end)
 
     it("refuses a target that's no tab or session", function()

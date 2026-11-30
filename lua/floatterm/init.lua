@@ -406,9 +406,11 @@ local function groups()
 end
 
 -- Whether next/previous stop on a tab: never a group heading or a folded-away child.
+-- An Ask (lua/floatterm/asks) is stepped onto even while Asks is folded, since Asks
+-- folds itself whenever you're on another tab (A asked for this).
 local function steppable(record)
   local g = groups()
-  return record.kind ~= "group" and not (g and g.hidden(record))
+  return record.kind ~= "group" and (record.ask == true or not (g and g.hidden(record)))
 end
 
 local function new_uid()

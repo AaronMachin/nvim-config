@@ -8,7 +8,9 @@
 -- it straight away (`bin/floatterm-offer-tab`, a pop-up with Go to tab, Open as a tab
 -- or Stay here), and `bin/floatterm-goto <uid>` takes you there when you ask.
 -- The heading is folded unless you're on it or in an Ask, and goes once its last Ask
--- closes. An Ask that has answered since you last had it on screen is unread
+-- closes. Its box under the tab bar is an answer card (lua/floatterm/claude_notes): the
+-- latest question, a one-line answer, what it found and follow-ups that a click or n
+-- sends (M.send_follow_up). An Ask that has answered since you last had it on screen is unread
 -- (ask_replied_at, set by the Stop hook, later than ask_seen_at, set by M.mark_seen)
 -- and stays in view under the folded heading until you've looked. ask_answered_at is
 -- only the closing clock: keeping an Ask and letting it go restarts it without making
@@ -297,6 +299,46 @@ function M.toggle_keep(buf)
   else
     ft().update(buf, { ask_kept = true })
   end
+end
+
+-- What the Ask `record`'s answer card in the box under the tab bar needs beyond its
+-- summary: the question it started with (until the summary has the latest), when it
+-- closes and whether it's kept. nil for a tab that isn't an Ask.
+function M.card(record)
+  if not M.is_ask(record) then
+    return nil
+  end
+  local left = M.time_left(record, os.time())
+  return {
+    question = record.ask_question,
+    closes_in = left and M.format_left(math.max(0, left)) or nil,
+    kept = record.ask_kept == true,
+  }
+end
+
+-- The follow-up questions the Ask `record`'s summary suggests, up to two.
+function M.follow_ups(record)
+  if not M.is_ask(record) then
+    return {}
+  end
+  local data = require("floatterm.claude_notes").read_data(record)
+  return data and data.follow_ups or {}
+end
+
+-- Sends `text` to the Ask in `buf` as your next question, followed by Enter. Only once
+-- Claude has answered (done): never while it's working or waiting on you, where it
+-- would land in the middle of something. Returns whether it was sent.
+function M.send_follow_up(buf, text)
+  local record = ft().record(buf)
+  if not (M.is_ask(record) and record.job and type(text) == "string" and text ~= "") then
+    return false
+  end
+  if record.status ~= "done" then
+    vim.notify("floatterm: Claude hasn't finished answering this Ask yet", vim.log.levels.INFO)
+    return false
+  end
+  vim.fn.chansend(record.job, text .. "\r")
+  return true
 end
 
 local timer = nil
