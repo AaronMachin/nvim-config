@@ -674,8 +674,13 @@ local function reopen(tab, report)
     -- Its keys clear "needs you", as for a tab whose hook said so in this nvim.
     pcall(require, "floatterm.claude")
   end
+  -- An Ask's system prompt isn't kept by `claude --resume`, so it's given again.
+  local argv = { "claude", "--resume", tab.session_id }
+  if tab.ask and type(tab.ask_question) == "string" then
+    vim.list_extend(argv, { "--append-system-prompt", require("floatterm.asks").prompt_for(tab.ask_question, nil) })
+  end
   local buf = require("agent").open(tab.cwd, {
-    argv = { "claude", "--resume", tab.session_id },
+    argv = argv,
     label = tab.label,
     session_id = tab.session_id,
     start_ref = tab.start_ref,

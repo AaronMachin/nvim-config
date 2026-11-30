@@ -40,6 +40,7 @@ Restore and the remembered placement need a fresh nvim per case, so those specs 
 | `decisions_spec.lua` | decisions waiting per tab from the decisions mod's files (states, sections, sessions, new and answered, no mod) |
 | `remote_spec.lua` | files offered in a pop-up (straight away or on arriving, each choice, several in turn, keys ignored as it appears), tabs opened from a tab (under, beside, Claude with its prompt), bin/floatterm-offer and bin/floatterm-tab |
 | `restore_spec.lua` | saved sets per nvim, saving, migration, the picker, another nvim's tabs, the 10-set cap |
+| `sessions_spec.lua` | closed Claude sessions read from transcripts (newest first, title from the summary or first prompt, leaving out open tabs, subagents and replay folders, marking Asks) and reopening one with `claude --resume`, an Ask with its system prompt again |
 | `grepmask_spec.lua`, `testrun_spec.lua`, `git_spec.lua` (gitkeys, pins), `phpstan_spec.lua`, `dbkeys_spec.lua`, `laravel_spec.lua`, `worktrees_spec.lua`, `localenv_spec.lua` | the smaller modules |
 
 `fixtures/laravel` is a small Laravel-shaped project for the routes spec; it's copied to the temp folder before use.

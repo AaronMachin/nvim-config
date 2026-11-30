@@ -603,4 +603,38 @@ describe("restore", function()
     assert.is_true(saved[2].ask_kept)
     assert.equals("where's the spec?", saved[2].ask_question)
   end)
+
+  it("starts a saved Ask's Claude with its system prompt again", function()
+    local transcript = H.write(H.tmpdir "t" .. "/s8.jsonl", "{}\n")
+    write_set(dir, project, "a", {
+      saved_at = 1,
+      tabs = {
+        { kind = "group", uid = "asks", label = "Asks", cwd = project, made_by = "asks" },
+        {
+          kind = "claude",
+          uid = "q2",
+          parent_uid = "asks",
+          cwd = project,
+          label = "did it get done?",
+          session_id = "s8",
+          transcript_path = transcript,
+          ask = true,
+          ask_question = "did it get done?",
+        },
+      },
+    })
+    H.child(
+      project,
+      [[
+      local r = require "floatterm.restore"
+      r.setup()
+      r.restore()
+      vim.wait(300, function() return false end, 20)
+    ]],
+      { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
+    )
+    local args = H.read(claude_log)
+    assert.truthy(args:find("--resume s8 --append-system-prompt", 1, true))
+    assert.truthy(args:find("A opened you to help them find their way", 1, true))
+  end)
 end)
