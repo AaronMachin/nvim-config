@@ -32,6 +32,7 @@ Restore and the remembered placement need a fresh nvim per case, so those specs 
 | `config_page_spec.lua` | a row per setting, changing values with the page's keys |
 | `numbers_spec.lua` | tab numbers and A numbers for Asks |
 | `asks_spec.lua` | Asks: a Claude tab under the Asks heading at the top, in the asking tab's folder, its arguments and system prompt, folding as you come and go, the heading going with the last Ask, closing 4 hours after the last answer and keeping one with p, remembering it, and `bin/floatterm-goto` |
+| `actions_spec.lua` | the palette's action list: which actions apply to which tab (Keep only on an Ask, Delete group only on a group you made, none that need a tab without one), close by its other words and asking first for a Claude tab, Go to Asks, marks, rename, move, new group, Ask Claude with typed text, a new Claude tab |
 | `menu_spec.lua` | `<leader>o` keys and their descriptions with shortcuts, the panel |
 | `claude_spec.lua` | hook events to record fields, which Claude a tab listens to |
 | `claude_notes_spec.lua` | drawing the dossier (widths, columns, folds, no emoji, a narrow column), a summary for every Claude tab, its plain-text copy, older shapes, redaction, reading the turn, the run's guards, the badges, bar, pills, headings, link and plan colours as highlight spans, WORKSTREAMS and part of |

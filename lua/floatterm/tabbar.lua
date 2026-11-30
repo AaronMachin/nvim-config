@@ -1221,8 +1221,11 @@ local function open_selected()
   end
 end
 
-local function close_selected()
-  local record = selected_record()
+-- Closes the tab `buf` as `x` in the bar does (and the palette's "Close tab"): a group
+-- you made is deleted, with its tabs staying one level up; a Claude tab, or a tab with
+-- a command running, asks first.
+function M.close_with_check(buf)
+  local record = require("floatterm").record(buf)
   if not record then
     return
   end
@@ -1251,18 +1254,33 @@ local function close_selected()
   end)
 end
 
-local function rename_selected()
+local function close_selected()
   local record = selected_record()
+  if record then
+    M.close_with_check(record.buf)
+  end
+end
+
+-- Asks for a new name for the tab `buf` (r in the bar, and the palette's "Rename tab").
+function M.rename_tab(buf)
+  local floatterm = require "floatterm"
+  local record = floatterm.record(buf)
   if not record then
     return
   end
-  local floatterm = require "floatterm"
   vim.ui.input({ prompt = "Tab name: ", default = floatterm.name(record) }, function(input)
     input = input and vim.trim(input) or ""
     if input ~= "" then
       floatterm.update(record.buf, { label = input })
     end
   end)
+end
+
+local function rename_selected()
+  local record = selected_record()
+  if record then
+    M.rename_tab(record.buf)
+  end
 end
 
 function M.map_bar_keys(buf)
