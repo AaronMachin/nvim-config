@@ -130,7 +130,8 @@ function M.list()
                 id = id,
                 path = path,
                 cwd = cached.entry.cwd,
-                title = cached.entry.title,
+                -- A transcript with no summary or prompt in its head still gets a name.
+                title = cached.entry.title ~= "" and cached.entry.title or id:sub(1, 8),
                 mtime = cached.mtime,
                 ask = asked[id] == true,
               })
@@ -159,8 +160,11 @@ end
 -- prompt again, since `claude --resume` doesn't keep the one it started with. Returns
 -- the tab's buffer, or nil and why not.
 function M.reopen(entry)
-  if not (entry.cwd and vim.fn.isdirectory(entry.cwd) == 1) then
-    return nil, ("folder %s is gone"):format(entry.cwd or "?")
+  if not entry.cwd then
+    return nil, "no folder recorded for this session"
+  end
+  if vim.fn.isdirectory(entry.cwd) ~= 1 then
+    return nil, ("folder %s is gone"):format(entry.cwd)
   end
   local asks = require "floatterm.asks"
   local question

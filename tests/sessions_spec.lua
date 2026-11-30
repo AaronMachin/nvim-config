@@ -175,4 +175,18 @@ describe("sessions", function()
     assert.is_nil(buf)
     assert.equals("folder /nope is gone", err)
   end)
+
+  it("says so when a session has no folder recorded, rather than that it is gone", function()
+    H.write(root .. "/-p1/nocwd1.jsonl", line { type = "mode", mode = "normal", sessionId = "nocwd1" })
+    local entry = sessions.list()[1]
+    assert.is_nil(entry.cwd)
+    local buf, err = sessions.reopen(entry)
+    assert.is_nil(buf)
+    assert.equals("no folder recorded for this session", err)
+  end)
+
+  it("names a session with no summary or prompt by the start of its id", function()
+    H.write(root .. "/-p1/0123456789abcdef.jsonl", line { type = "mode", mode = "normal" })
+    assert.equals("01234567", sessions.list()[1].title)
+  end)
 end)
