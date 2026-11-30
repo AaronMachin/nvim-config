@@ -1221,11 +1221,14 @@ end
 
 -- Folds or unfolds the Asks heading (lua/floatterm/asks) for where you are: the row
 -- selected while you're in the bar, else the tab showing. Folding it moves the rows
--- below, so the selection is put back on the same tab.
+-- below, so the selection is put back on the same tab. An Ask on screen is marked
+-- seen first, so it folds away with the rest once you leave it.
 local function sync_asks()
+  local asks = require "floatterm.asks"
+  asks.mark_seen()
   local in_bar = bar_win and api.nvim_win_is_valid(bar_win) and api.nvim_get_current_win() == bar_win
   local record = in_bar and selected_record() or nil
-  if require("floatterm.asks").sync_fold(record) and record then
+  if asks.sync_fold(record) and record then
     select_record(record)
   end
 end
@@ -1492,6 +1495,22 @@ function M.enter()
   api.nvim_win_set_config(bar_win, { focusable = true })
   api.nvim_set_current_win(bar_win)
   M.redraw()
+end
+
+-- Moves the cursor into the bar with `record`'s row selected: the palette's Enter on a
+-- group heading, so its keys (fold, rename, delete) are listed beside it. The Asks
+-- heading unfolds, as moving onto it does. Opens the float first when it's hidden.
+function M.enter_at(record)
+  local floatterm = require "floatterm"
+  if not floatterm.is_open() and floatterm.current_buf() then
+    floatterm.focus_buf(floatterm.current_buf())
+  end
+  M.enter()
+  if not (is_open() and api.nvim_get_current_win() == bar_win) then
+    return
+  end
+  select_record(record)
+  sync_asks()
 end
 
 -- The screen cells a float covers, border included: top, left, bottom, right (0-based,
@@ -1837,6 +1856,9 @@ function M.setup()
       end
       if args.match == "FloatTermTabsChanged" or args.match == "FloatTermTabChanged" then
         sync_asks()
+      elseif args.match == "FloatTermLayoutChanged" then
+        -- The float coming back puts the Ask you were in on screen again.
+        require("floatterm.asks").mark_seen()
       end
       schedule_redraw()
     end,

@@ -1,6 +1,8 @@
 -- The palette: Ctrl+Opt+p, from a terminal tab or normal mode, lists everything you can
 -- go to or do from the floating terminal, one row each:
 --   - every open tab with its number ("23  🐳 Steward 13  · ~/folder"), Asks as A1, A2
+--     and the Asks heading as A. Enter on a group heading takes you into the tab bar
+--     on it, where its keys are listed
 --   - every closed Claude session ("◇ title · closed 24 Nov  · ~/folder"), and every
 --     closed Ask ("✳ question · asked 3 days ago"), which Enter reopens
 --   - every action on the tab you were in when you opened it, or the one selected in the
@@ -20,7 +22,8 @@
 -- Decisions off, since there are over a thousand of them.
 --
 -- What you type is matched, best first, against:
---   1. the tab's number or A number, when you type only that (23 or a2 puts it first)
+--   1. the tab's number or A number, when you type only that (23 or a2 puts it first,
+--      a the Asks heading)
 --   2. every word you typed: tabs' names, labels, folders and Claude's summary title,
 --      summary and tags; closed sessions' titles and folders; actions' names and the
 --      other words they're known by ("kill" finds Close tab); decisions' ids, titles,
@@ -123,9 +126,12 @@ local function tab_row(record, label, index)
     transcript = record.kind == "claude" and type(record.transcript_path) == "string" and record.transcript_path or nil,
     words = words:lower(),
     run = function()
-      -- A heading shows its first tab, so one with none has nowhere to go.
-      if not ft().focus_buf(record.buf) and record.kind == "group" then
-        vim.notify("floatterm: " .. name .. " is empty", vim.log.levels.INFO)
+      -- A heading takes you into the bar on it, where its keys (fold, rename, delete)
+      -- are listed; the Asks heading unfolds there.
+      if record.kind == "group" then
+        require("floatterm.tabbar").enter_at(record)
+      else
+        ft().focus_buf(record.buf)
       end
     end,
   }
@@ -367,9 +373,10 @@ local function all_words(prompt, text)
   return true
 end
 
--- A lowercase prompt that's only a tab number ("23") or an A number ("a2").
+-- A lowercase prompt that's only a tab number ("23"), an A number ("a2") or "a" (the
+-- Asks heading).
 local function is_number(prompt)
-  return prompt:match "^%d+$" ~= nil or prompt:match "^a%d+$" ~= nil
+  return prompt:match "^%d+$" ~= nil or prompt:match "^a%d*$" ~= nil
 end
 
 -- How well `row` matches `prompt`, lower is better, or nil for not at all. `hits` is

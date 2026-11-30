@@ -67,12 +67,14 @@ function M.is_under(record, ancestor)
   return false
 end
 
--- Whether a tab is folded away under a parent.
+-- Whether a tab is folded away under a parent. An unread Ask (lua/floatterm/asks:
+-- Claude answered since you last looked) stays in view under the folded Asks heading.
 function M.hidden(record)
   local seen = 0
   local at = M.parent(record)
+  local unread = require("floatterm.asks").is_unread(record)
   while at and seen < 100 do
-    if at.children_folded then
+    if at.children_folded and not (unread and at.uid == "asks" and at == M.parent(record)) then
       return true
     end
     at = M.parent(at)
@@ -120,9 +122,15 @@ end
 -- ancestor has a later sibling), folded (how many tabs it folds away, or nil) }.
 function M.rows()
   local tabs = ft().tabs()
+  local hidden = {}
+  for _, record in ipairs(tabs) do
+    hidden[record] = M.hidden(record)
+  end
+  -- Only siblings drawn count, so an unread Ask shown alone under the folded Asks
+  -- heading ends its branch.
   local function has_later_sibling(record, i)
     for j = i + 1, #tabs do
-      if M.parent(tabs[j]) == M.parent(record) then
+      if M.parent(tabs[j]) == M.parent(record) and not hidden[tabs[j]] then
         return true
       end
     end
@@ -134,7 +142,7 @@ function M.rows()
   end
   local rows = {}
   for i, record in ipairs(tabs) do
-    if not M.hidden(record) then
+    if not hidden[record] then
       local chain = {}
       local at = M.parent(record)
       while at and #chain < 20 do
