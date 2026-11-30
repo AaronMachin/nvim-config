@@ -154,6 +154,24 @@ describe("actions", function()
     assert.truthy(ft.record(first))
   end)
 
+  it("keeps Asks unfolded once Go to Asks has taken you into one, with the tab bar on", function()
+    require("floatterm.tabbar").setup()
+    local other = H.sleep_tab { label = "other" }
+    H.stub(require "agent", "open", function(_, opts)
+      return H.sleep_tab { kind = "claude", label = opts.label }
+    end)
+    local ask = asks.start("one", ft.record(other))
+    ft.focus_buf(other)
+    H.wait(1000, function()
+      return asks.group().children_folded == true
+    end, "Asks didn't fold on leaving it")
+    find(actions.list(ft.record(other)), "Go to Asks").run()
+    assert.equals(ask, ft.current_buf())
+    -- The bar's own folding runs on the tab change after this; it must agree.
+    H.flush(200)
+    assert.is_nil(asks.group().children_folded)
+  end)
+
   it("marks, renames and moves the target", function()
     local a = H.sleep_tab { label = "a" }
     local b = H.sleep_tab { label = "b" }

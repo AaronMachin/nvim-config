@@ -1200,6 +1200,15 @@ local function selected_record()
   return row and row.record or nil
 end
 
+-- The record selected in the bar while the cursor is in it, else nil. The palette acts
+-- on it when opened from the bar.
+function M.selected()
+  if not (bar_win and api.nvim_win_is_valid(bar_win) and api.nvim_get_current_win() == bar_win) then
+    return nil
+  end
+  return selected_record()
+end
+
 -- Selects the row `record` is drawn on.
 local function select_record(record)
   M.redraw()

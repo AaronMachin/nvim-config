@@ -3,9 +3,10 @@
 --   - every open tab with its number ("23  🐳 Steward 13  · ~/folder"), Asks as A1, A2
 --   - every closed Claude session ("◇ title · closed 24 Nov  · ~/folder"), and every
 --     closed Ask ("✳ question · asked 3 days ago"), which Enter reopens
---   - every action on the tab you were in when you opened it ("Action: Close tab    x"),
---     with its direct key, so the palette also teaches the keys. The title names that
---     tab ("actions apply to Steward 13", or "no tab" with the float hidden)
+--   - every action on the tab you were in when you opened it, or the one selected in the
+--     tab bar when you opened it from there ("Action: Close tab    x"), with its direct
+--     key, so the palette also teaches the keys. The title names that tab ("actions
+--     apply to Steward 13", or "no tab" with the float hidden)
 --   - always last, a button: "✳ Ask Claude: “what you typed” (Ctrl+s)" starts an Ask
 --
 -- What you type is matched, best first, against:
@@ -96,7 +97,10 @@ local function tab_row(record, label, index)
     transcript = record.kind == "claude" and type(record.transcript_path) == "string" and record.transcript_path or nil,
     words = words:lower(),
     run = function()
-      ft().focus_buf(record.buf)
+      -- A heading shows its first tab, so one with none has nowhere to go.
+      if not ft().focus_buf(record.buf) and record.kind == "group" then
+        vim.notify("floatterm: " .. name .. " is empty", vim.log.levels.INFO)
+      end
     end,
   }
 end
@@ -299,9 +303,14 @@ end
 -- The palette's state while it's open: its rows, target and transcript hits.
 local session = nil
 
--- The tab showing when the palette opens, which actions apply to: nil with the float
--- hidden, so an action never lands on a tab you can't see.
+-- The tab actions apply to: the one selected in the tab bar when the palette opens from
+-- there, else the tab showing; nil with the float hidden, so an action never lands on a
+-- tab you can't see.
 local function current_target()
+  local in_bar = require("floatterm.tabbar").selected()
+  if in_bar then
+    return in_bar
+  end
   if not ft().is_open() then
     return nil
   end

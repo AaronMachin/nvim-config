@@ -265,6 +265,52 @@ describe("palette", function()
     press "<Esc><Esc>"
   end)
 
+  it("acts on the tab selected in the bar when opened from the bar, and names it", function()
+    local picker_title = function()
+      return require("telescope.actions.state").get_current_picker(api.nvim_get_current_buf()).prompt_title
+    end
+    local tabbar = require "floatterm.tabbar"
+    tabbar.setup()
+    local one = H.sleep_tab { label = "first one" }
+    local two = H.sleep_tab { label = "second one" }
+    ft.focus_buf(two)
+    tabbar.enter()
+    -- Up to the first tab: selected, but the second is still the one showing.
+    api.nvim_feedkeys("k", "x", false)
+    assert.equals(one, tabbar.selected().buf)
+    assert.equals(two, ft.current_buf())
+    open_palette()
+    assert.equals(ft.record(one), finder.session().target)
+    assert.truthy(picker_title():find("actions apply to first one", 1, true), picker_title())
+    press "<Esc><Esc>"
+    H.wait(1000, function()
+      return finder.session() == nil
+    end, "the palette didn't close")
+    -- Out of the bar, it's the tab showing again.
+    vim.api.nvim_set_current_win(ft.window())
+    assert.is_nil(tabbar.selected())
+    open_palette()
+    assert.equals(ft.record(two), finder.session().target)
+    press "<Esc><Esc>"
+  end)
+
+  it("says a group you made is empty rather than closing silently", function()
+    local messages = H.capture_notify()
+    local a = H.sleep_tab { label = "a" }
+    local group = require("floatterm.groups").new_group_for(a, "Reviews")
+    require("floatterm.groups").set_parent(a, nil)
+    assert.truthy(ft.record(group))
+    local row
+    for _, r in ipairs(finder.entries(nil)) do
+      if r.record and r.record.buf == group then
+        row = r
+      end
+    end
+    assert.truthy(row)
+    row.run ""
+    assert.is_not_nil(H.notified(messages, "Reviews is empty"))
+  end)
+
   it("starts an Ask from the button with what you typed", function()
     H.sleep_tab { label = "one" }
     local two = H.sleep_tab { label = "two" }
