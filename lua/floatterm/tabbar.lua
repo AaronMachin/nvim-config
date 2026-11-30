@@ -1274,8 +1274,7 @@ function M.map_bar_keys(buf)
   end, "tab bar fold or unfold this tab's children")
   for n = 1, 9 do
     map(tostring(n), function()
-      local row = rows_drawn[n]
-      local record = row and row.record
+      local record = require("floatterm.numbers").find(tostring(n))
       if record then
         leave()
         require("floatterm").focus_buf(record.buf)

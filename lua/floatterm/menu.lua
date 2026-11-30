@@ -17,7 +17,7 @@ end
 
 local function go_to_tab(n)
   return function()
-    local record = floatterm().tabs()[n]
+    local record = require("floatterm.numbers").find(tostring(n))
     if record then
       floatterm().focus_buf(record.buf)
     end
