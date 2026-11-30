@@ -1,6 +1,6 @@
 # Tab palette, Asks and groups
 
-This is the design for turning the tab finder (Ctrl+Shift+t, commit da0972e) into a command palette for the floating terminal: one search for tabs, closed sessions, actions, and questions to Claude. Decisions come from the decisions pane (d410 to d418) and the two mock pages:
+This is the design for turning the tab finder (Ctrl+Shift+t in commit da0972e, moving to Ctrl+Opt+p: Warp keeps Cmd+Shift+P for its own palette) into a command palette for the floating terminal: one search for tabs, closed sessions, actions, and questions to Claude. Decisions come from the decisions pane (d410 to d418) and the two mock pages:
 
 - Ask Claude about your tabs: https://claude.ai/artifact/9J4yJWC1b82DrVNWBg4eEq
 - Asks and groups: https://claude.ai/artifact/Swk9iMCeR44mTXNZZoG6cS
@@ -11,7 +11,7 @@ A runs 30 or more Claude tabs at once. Finding the right one, or the session whe
 
 ## Goals
 
-- One key (Ctrl+Shift+t) to reach any open tab, any closed session from the last year, any tab action, or a question to Claude.
+- One key (Ctrl+Opt+p) to reach any open tab, any closed session from the last year, any tab action, or a question to Claude.
 - Questions to Claude are real Claude sessions (follow-ups, gh and git) that close themselves and can be found again.
 - Groups (a heading in the bar that isn't a terminal) are something A can make, not just something nvim makes.
 
@@ -37,7 +37,7 @@ Three ways to make questions to Claude into conversations (d413, page 1):
 
 ## Design
 
-### The palette (Ctrl+Shift+t)
+### The palette (Ctrl+Opt+p)
 
 Opens over whatever you're in, from a terminal tab or normal mode. While it's open the bar shows every tab's number. Rows, best match first:
 
@@ -75,8 +75,8 @@ Every action works on **the tab you were in when you opened the palette** (the "
 | Fold or unfold | the target's children | `za` |
 | Move earlier / later | | `K` / `J` |
 | Mark done, review, blocked, parked; Remove mark | the marks | `d`, `t` then a key |
-| Keep this Ask (remove its expiry) | stops it closing, shows 📌 | `k` |
-| Let this Ask close again | puts the 4-hour clock back | `k` |
+| Keep this Ask (remove its expiry) | stops it closing, shows 📌 | `p` |
+| Let this Ask close again | puts the 4-hour clock back | `p` |
 | Show Claude's full summary | | `s`, Ctrl+Shift+o |
 | Notes on / off | | Ctrl+Shift+e |
 | Split / float, full-screen, dock / box | | Ctrl+Shift+d, f, x |
@@ -94,7 +94,7 @@ The table is the starting list; anything in the `<leader>o` menu or the bar's ke
 - **Numbers (d419).** Asks don't take plain tab numbers: they're A1, A2 and so on, newest last, and numbering for every other tab starts at the first tab below the Asks group. So Steward 13 stays 23 however many Asks come and go. Typing `a2` in the palette puts A2 first, as `23` does for tab 23. The bar shows the A numbers while the palette is open, like the plain ones.
 - **Closing.** An Ask closes 4 hours (a setting) after Claude's last answer: a new prompt starts the clock again, and an Ask Claude is still working in never closes. Its second line says so: "✓ done · closes in 1h 10m", yellow in the last 15 minutes. Closing ends its Claude the way closing a tab does today. A closed Ask stays findable as a row in the palette.
 - **What holds the clock (my call).** An Ask never closes while Claude is working in it, while it's waiting on you (a question or permission prompt), or while it's on screen. If its time runs out in one of those, it closes once that's over. Something typed but not sent counts as on screen, since you'd be in the tab to type it.
-- **Keeping one.** `k` in the bar, or "Action: Keep this Ask", removes the expiry: 📌 on the tab, "✓ done · kept" on its second line. Pressing `k` again lets it close as normal.
+- **Keeping one.** `p` (pin) in the bar, or "Action: Keep this Ask", removes the expiry: 📌 on the tab, "✓ done · kept" on its second line. Pressing `p` again lets it close as normal.
 
 ### Groups you make
 
