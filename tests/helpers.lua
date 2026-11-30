@@ -161,6 +161,9 @@ function H.isolate()
   if package.loaded["floatterm.restore"] then
     package.loaded["floatterm.restore"].dir = dir .. "/tabs"
   end
+  if package.loaded["floatterm.asks"] then
+    package.loaded["floatterm.asks"].history_path = dir .. "/floatterm-asks.json"
+  end
   return { dir = dir, start = start }
 end
 

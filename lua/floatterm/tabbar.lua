@@ -1160,6 +1160,17 @@ local function select_record(record)
   end
 end
 
+-- Folds or unfolds the Asks heading (lua/floatterm/asks) for where you are: the row
+-- selected while you're in the bar, else the tab showing. Folding it moves the rows
+-- below, so the selection is put back on the same tab.
+local function sync_asks()
+  local in_bar = bar_win and api.nvim_win_is_valid(bar_win) and api.nvim_get_current_win() == bar_win
+  local record = in_bar and selected_record() or nil
+  if require("floatterm.asks").sync_fold(record) and record then
+    select_record(record)
+  end
+end
+
 local function select(delta)
   local count = #rows_drawn
   if count == 0 then
@@ -1167,6 +1178,7 @@ local function select(delta)
   end
   selected = math.max(1, math.min(count, (selected or 1) + delta))
   M.redraw()
+  sync_asks()
 end
 
 -- Back to the terminal, typing.
@@ -1361,6 +1373,7 @@ function M.map_bar_keys(buf)
         selected = i
         M.redraw()
       end
+      sync_asks()
     end,
   })
   api.nvim_create_autocmd("WinLeave", {
@@ -1373,6 +1386,8 @@ function M.map_bar_keys(buf)
           api.nvim_win_set_config(bar_win, { focusable = false })
           M.redraw()
         end
+        -- Leaving the bar: Asks folds or unfolds for the tab showing.
+        sync_asks()
       end)
     end,
   })
@@ -1732,6 +1747,9 @@ function M.setup()
       if args.match == "FloatTermLayoutChanged" and not args.data.open then
         close()
         return
+      end
+      if args.match == "FloatTermTabsChanged" or args.match == "FloatTermTabChanged" then
+        sync_asks()
       end
       schedule_redraw()
     end,

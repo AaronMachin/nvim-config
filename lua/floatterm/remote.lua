@@ -10,6 +10,8 @@
 --   bin/floatterm-tab new ...    M.open_tab: a new tab, under the one asking or beside
 --                                it, a shell or a Claude started with a prompt, opened
 --                                in the background so nothing takes the focus.
+--   bin/floatterm-goto <uid>     M.go_to: takes you to the tab with that uid, for an
+--                                Ask's Claude (lua/floatterm/asks) when you ask it to.
 --
 -- Nothing here opens a file in nvim or moves the focus unless you pick it in the
 -- pop-up.
@@ -326,6 +328,17 @@ function M.open_tab(tab_id, opts)
   end
   local record = ft.record(buf)
   return record and tostring(record.id) or ""
+end
+
+-- For bin/floatterm-goto: shows the tab with the uid `uid` (a uid never changes, unlike
+-- a tab's number). A group heading shows its first tab. Returns "ok", or "" when
+-- there's no such tab.
+function M.go_to(uid)
+  local record = require("floatterm.groups").by_uid(uid)
+  if not record then
+    return ""
+  end
+  return floatterm().focus_buf(record.buf) and "ok" or ""
 end
 
 local set_up = false

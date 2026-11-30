@@ -422,6 +422,12 @@ local function snapshot()
       children_folded = record.children_folded,
       workstream_slug = record.workstream_slug,
       workstream_asked = record.workstream_asked,
+      -- An Ask (lua/floatterm/asks): its question, when Claude last answered (its
+      -- closing clock) and whether you kept it.
+      ask = record.ask,
+      ask_question = record.ask_question,
+      ask_answered_at = record.ask_answered_at,
+      ask_kept = record.ask_kept,
     }
     if record.kind == "group" then
       tab.notes_on, tab.note_id = nil, nil
@@ -614,6 +620,10 @@ local function placed(tab)
     emoji = tab.emoji or vim.NIL,
     mark = tab.mark or vim.NIL,
     mark_by = tab.mark_by or vim.NIL,
+    ask = tab.ask or vim.NIL,
+    ask_question = tab.ask_question or vim.NIL,
+    ask_answered_at = tab.ask_answered_at or vim.NIL,
+    ask_kept = tab.ask_kept or vim.NIL,
   }
 end
 
@@ -678,6 +688,10 @@ local function reopen(tab, report)
     emoji = tab.emoji or vim.NIL,
     mark = tab.mark or vim.NIL,
     mark_by = tab.mark_by or vim.NIL,
+    ask = tab.ask or vim.NIL,
+    ask_question = tab.ask_question or vim.NIL,
+    ask_answered_at = tab.ask_answered_at or vim.NIL,
+    ask_kept = tab.ask_kept or vim.NIL,
     note_id = tab.note_id or vim.NIL,
     notes_on = tab.notes_on or vim.NIL,
     title = tab.title or vim.NIL,

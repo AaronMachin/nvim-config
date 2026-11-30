@@ -552,4 +552,55 @@ describe("restore", function()
     local saved = vim.json.decode(H.read(dir .. "/" .. folder_key(project) .. "/a.json")).tabs
     assert.equals("you", saved[1].made_by)
   end)
+
+  it("keeps an Ask's fields over a restart", function()
+    local transcript = H.write(H.tmpdir "t" .. "/s9.jsonl", "{}\n")
+    write_set(dir, project, "a", {
+      saved_at = 1,
+      tabs = {
+        { kind = "group", uid = "asks", label = "Asks", cwd = project, made_by = "asks" },
+        {
+          kind = "claude",
+          uid = "q1",
+          parent_uid = "asks",
+          cwd = project,
+          label = "where's the spec?",
+          session_id = "s9",
+          transcript_path = transcript,
+          ask = true,
+          ask_question = "where's the spec?",
+          ask_answered_at = 1700000000,
+          ask_kept = true,
+        },
+      },
+    })
+    local out = H.child(
+      project,
+      [[
+      local r = require "floatterm.restore"
+      r.setup()
+      r.restore()
+      vim.wait(300, function() return false end, 20)
+      r.save()
+      local t = require("floatterm").tabs()[2]
+      io.stdout:write(vim.json.encode { ask = t.ask, ask_question = t.ask_question,
+        ask_answered_at = t.ask_answered_at, ask_kept = t.ask_kept, parent_uid = t.parent_uid })
+    ]],
+      { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
+    )
+    local ok, tab = pcall(vim.json.decode, out)
+    assert(ok, out)
+    assert.same({
+      ask = true,
+      ask_question = "where's the spec?",
+      ask_answered_at = 1700000000,
+      ask_kept = true,
+      parent_uid = "asks",
+    }, tab)
+    local saved = vim.json.decode(H.read(dir .. "/" .. folder_key(project) .. "/a.json")).tabs
+    assert.is_true(saved[2].ask)
+    assert.equals(1700000000, saved[2].ask_answered_at)
+    assert.is_true(saved[2].ask_kept)
+    assert.equals("where's the spec?", saved[2].ask_question)
+  end)
 end)

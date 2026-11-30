@@ -1235,6 +1235,25 @@ function M.data_path(path)
   return (path:gsub("%.md$", ".json"))
 end
 
+-- Claude's summary for the tab `record` (its title, summary, tasks...), normalised, or
+-- nil when it hasn't written one. For the finder and the Asks' tab list.
+function M.read_data(record)
+  local ok, data = pcall(function()
+    local path = M.path(record)
+    if not path then
+      return nil
+    end
+    local file = io.open(M.data_path(path), "r")
+    if not file then
+      return nil
+    end
+    local text = file:read "*a"
+    file:close()
+    return M.normalise(vim.json.decode(text))
+  end)
+  return ok and data or nil
+end
+
 local REDACTED = "[redacted]"
 
 -- Key names whose values are secrets: password, passwd or secret anywhere in the name,

@@ -280,6 +280,17 @@ describe("tab groups", function()
         return #ft.tabs() == 0
       end, "the empty group heading should go")
     end)
+
+    it("keeps the Asks heading first among the top-level tabs", function()
+      local x = H.sleep_tab { label = "x" }
+      local ask = H.sleep_tab { label = "ask" }
+      local heading = ft.new_group { label = "Asks", uid = "asks", made_by = "asks" }
+      groups.set_parent(ask, heading)
+      assert.same({ "Asks", "ask", "x" }, names())
+      ft.move_tab(x, -1)
+      groups.tidy()
+      assert.same({ "Asks", "ask", "x" }, names())
+    end)
   end)
 
   describe("groups you make", function()

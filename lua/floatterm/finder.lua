@@ -56,21 +56,7 @@ end
 
 -- Claude's summary for `record`, normalised, or nil.
 local function dossier(record)
-  local ok, data = pcall(function()
-    local notes = require "floatterm.claude_notes"
-    local path = notes.path(record)
-    if not path then
-      return nil
-    end
-    local file = io.open(notes.data_path(path), "r")
-    if not file then
-      return nil
-    end
-    local text = file:read "*a"
-    file:close()
-    return notes.normalise(vim.json.decode(text))
-  end)
-  return ok and data or nil
+  return require("floatterm.claude_notes").read_data(record)
 end
 
 -- One entry per tab, numbered as the bar's 1-9 and <leader>o 1-9 number them.

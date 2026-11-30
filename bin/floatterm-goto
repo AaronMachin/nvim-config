@@ -1,0 +1,37 @@
+#!/bin/bash
+# Takes you to the floatterm tab with this uid, in the nvim this runs under (see
+# lua/floatterm/remote.lua M.go_to). An Ask's Claude (lua/floatterm/asks) runs it when
+# you ask it to take you to a tab; its system prompt lists every tab's uid. A uid
+# never changes, unlike a tab's number.
+#
+#   floatterm-goto <uid>
+#
+# Prints "ok". Without a tab of that uid, or outside nvim, it says so and exits 1.
+
+fail() {
+  echo "floatterm-goto: $1" >&2
+  exit 1
+}
+
+[ $# -eq 1 ] && [ -n "$1" ] || fail "give a tab's uid: floatterm-goto <uid>"
+uid=$1
+case "$uid" in
+*[!A-Za-z0-9_-]*) fail "no tab has the uid $uid" ;;
+esac
+
+[ -n "$NVIM" ] || fail "not running inside nvim, so there's no tab to go to"
+
+# One call, given up after 3 seconds. The uid is checked above, so it needs no quoting.
+out=$(mktemp "${TMPDIR:-/tmp}/floatterm-goto.XXXXXX") || fail "couldn't make a temporary file"
+trap 'rm -f "$out"' EXIT
+expr="luaeval('(function(a) local ok, m = pcall(require, \"floatterm.remote\") if not ok then return \"\" end local ok2, r = pcall(m.go_to, a) return ok2 and r or \"\" end)(_A)', '$uid')"
+nvim --clean --headless --server "$NVIM" --remote-expr "$expr" >"$out" 2>/dev/null &
+pid=$!
+(sleep 3 && kill "$pid") 2>/dev/null &
+watchdog=$!
+wait "$pid" 2>/dev/null
+kill "$watchdog" 2>/dev/null
+wait "$watchdog" 2>/dev/null
+result=$(cat "$out")
+[ "$result" = "ok" ] || fail "no tab has the uid $uid (or an nvim started before this script existed needs restarting)"
+printf '%s\n' "$result"

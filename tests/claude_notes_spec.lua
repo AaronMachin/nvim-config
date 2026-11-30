@@ -35,6 +35,21 @@ describe("Claude's notes", function()
     H.close_floats()
   end)
 
+  it("reads a tab's summary back, normalised, or nil when there isn't one", function()
+    local buf = H.sleep_tab { kind = "claude" }
+    ft.update(buf, { note_id = "20261201-read" })
+    local record = ft.record(buf)
+    assert.is_nil(cn.read_data(record))
+    H.write(cn.data_path(cn.path(record)), vim.json.encode { title = "Fixing login", summary = "Half done" })
+    local data = cn.read_data(record)
+    assert.equals("Fixing login", data.title)
+    assert.equals("Half done", data.summary)
+    assert.same({}, data.tasks)
+    H.write(cn.data_path(cn.path(record)), "not json")
+    assert.is_nil(cn.read_data(record))
+    assert.is_nil(cn.read_data(ft.record(H.sleep_tab())))
+  end)
+
   describe("render", function()
     -- A session as Claude would describe it, in the current shape.
     local function dossier()

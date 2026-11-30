@@ -82,7 +82,8 @@ function M.hidden(record)
 end
 
 -- Every tab in tree order, and the set of those reached from a root (a tab in a cycle
--- isn't).
+-- isn't). The Asks heading (lua/floatterm/asks) is always the first root, so it's the
+-- bar's first row.
 local function tree_order()
   local tabs = ft().tabs()
   local order, reached = {}, {}
@@ -94,6 +95,11 @@ local function tree_order()
     table.insert(order, record)
     for _, child in ipairs(M.children(record)) do
       visit(child)
+    end
+  end
+  for _, record in ipairs(tabs) do
+    if record.uid == "asks" and not M.parent(record) then
+      visit(record)
     end
   end
   for _, record in ipairs(tabs) do

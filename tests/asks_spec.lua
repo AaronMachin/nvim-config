@@ -1,0 +1,260 @@
+-- lua/floatterm/asks and bin/floatterm-goto: asking Claude in a tab of its own, under an
+-- Asks heading at the top of the bar that folds away when you're elsewhere, remembered
+-- once its Claude has a session, and able to take you to any tab by its uid.
+
+local H = require "test_helpers"
+
+local api = vim.api
+local ft, asks, groups
+
+-- A fake `claude` that writes each argument it was given, NUL-separated, to a file.
+local function fake_claude()
+  local log = H.tmpdir "claude" .. "/argv"
+  H.script(
+    H.fake_bin(),
+    "claude",
+    ([[for a in "$@"; do printf '%%s\0' "$a"; done >%q
+exec sleep 300]]):format(log)
+  )
+  return log
+end
+
+local function argv_from(log)
+  H.wait(3000, function()
+    return (H.read(log) or "") ~= ""
+  end, "claude didn't start")
+  local args = {}
+  for arg in H.read(log):gmatch "([^%z]*)%z" do
+    table.insert(args, arg)
+  end
+  return args
+end
+
+-- Runs bin/floatterm-goto as Claude in a tab would, over this nvim's server.
+local function goto_tab(uid)
+  local started = vim.v.servername == "" and vim.fn.serverstart "127.0.0.1:0" or nil
+  local done
+  vim.system(
+    { H.config .. "/bin/floatterm-goto", uid },
+    { text = true, env = { NVIM = started or vim.v.servername } },
+    function(result)
+      done = result
+    end
+  )
+  H.wait(10000, function()
+    return done ~= nil
+  end, "floatterm-goto didn't finish")
+  if started then
+    vim.fn.serverstop(started)
+  end
+  return done
+end
+
+describe("asks", function()
+  local dir, log
+
+  before_each(function()
+    H.isolate()
+    ft = require "floatterm"
+    asks = require "floatterm.asks"
+    groups = require "floatterm.groups"
+    H.isolate()
+    dir = H.tmpdir "project"
+    log = fake_claude()
+  end)
+
+  after_each(function()
+    H.close_all_tabs()
+    H.restore()
+    H.close_floats()
+    pcall(vim.cmd, "stopinsert")
+  end)
+
+  it("opens a Claude tab under Asks at the top, in the asking tab's folder", function()
+    H.sleep_tab { label = "a" }
+    local b = H.sleep_tab { label = "b", cwd = dir }
+    local buf = asks.start("where's the spec?", ft.record(b))
+    groups.tidy()
+    local record = ft.record(buf)
+    assert.equals("asks", ft.tabs()[1].uid)
+    assert.equals("Asks", ft.tabs()[1].label)
+    assert.equals(ft.tabs()[1], groups.parent(record))
+    assert.is_true(record.ask)
+    assert.equals(dir, record.cwd)
+    assert.equals("claude", record.kind)
+    assert.equals(buf, ft.current_buf())
+    assert.equals(ft.tabs()[1], asks.group())
+    assert.is_true(asks.is_ask(record))
+    assert.is_false(asks.is_ask(ft.record(b)))
+  end)
+
+  it("names the tab from the question, cut to 30 characters", function()
+    local buf = asks.start("which session was fixing the login redirect loop last week?", nil)
+    assert.equals(30, vim.fn.strchars(ft.record(buf).label))
+  end)
+
+  it("passes the question and the system prompt as arguments untouched", function()
+    local b = H.sleep_tab { label = "b", cwd = dir }
+    local question = 'it said "$HOME"\nand more'
+    asks.start(question, ft.record(b))
+    local args = argv_from(log)
+    assert.equals(question, args[#args])
+    local seen = 0
+    for _, arg in ipairs(args) do
+      if arg == question then
+        seen = seen + 1
+      end
+    end
+    assert.equals(1, seen)
+    local system_at = vim.fn.index(args, "--append-system-prompt")
+    assert.is_true(system_at >= 0, vim.inspect(args))
+    assert.truthy(args[system_at + 2]:find("floatterm-goto", 1, true))
+    local add_at = vim.fn.index(args, "--add-dir")
+    assert.is_true(add_at >= 0, vim.inspect(args))
+    assert.equals(vim.fn.expand "~" .. "/.claude/projects", args[add_at + 2])
+  end)
+
+  it("lists every tab with its number and uid in the system prompt", function()
+    local a = H.sleep_tab { label = "alpha", cwd = dir }
+    local b = H.sleep_tab { label = "beta" }
+    local prompt = asks.prompt_for("q", ft.record(b))
+    for label, buf in pairs { ["1"] = a, ["2"] = b } do
+      local record = ft.record(buf)
+      local line = prompt:match("\n" .. label .. " | [^\n]+")
+      assert.truthy(line, prompt)
+      assert.truthy(line:find("uid: " .. record.uid, 1, true), line)
+      assert.truthy(line:find(ft.name(record), 1, true), line)
+    end
+    assert.truthy(prompt:find(vim.fn.fnamemodify(dir, ":~"), 1, true), prompt)
+    assert.truthy(prompt:find("floatterm-goto", 1, true))
+    assert.truthy(prompt:find("tab 2 (beta)", 1, true), prompt)
+  end)
+
+  it("puts Claude's title for a tab in the system prompt when it has one", function()
+    local b = H.sleep_tab { label = "beta" }
+    local notes = require "floatterm.claude_notes"
+    ft.update(b, { kind = "claude" })
+    H.stub(notes, "read_data", function(record)
+      return record.buf == b and notes.normalise { title = "Fixing the login loop" } or nil
+    end)
+    assert.truthy(asks.prompt_for("q", nil):find("Fixing the login loop", 1, true))
+  end)
+
+  it("folds Asks unless you're on it or in an Ask", function()
+    local a = H.sleep_tab { label = "a" }
+    local first = asks.start("one", ft.record(a))
+    local second = asks.start("two", ft.record(a))
+    local heading = asks.group()
+    assert.equals(heading, groups.parent(ft.record(first)))
+    assert.equals(heading, groups.parent(ft.record(second)))
+
+    asks.sync_fold(ft.record(a))
+    assert.is_true(heading.children_folded)
+    asks.sync_fold(heading)
+    assert.is_nil(heading.children_folded)
+    asks.sync_fold(ft.record(a))
+    ft.focus_buf(second)
+    asks.sync_fold(nil)
+    assert.is_nil(heading.children_folded)
+    ft.focus_buf(a)
+    asks.sync_fold(nil)
+    assert.is_true(heading.children_folded)
+  end)
+
+  it("folds and unfolds Asks as you go between tabs, with the tab bar on", function()
+    require("floatterm.tabbar").setup()
+    local a = H.sleep_tab { label = "a" }
+    local ask = asks.start("one", ft.record(a))
+    local heading = asks.group()
+    assert.is_nil(heading.children_folded)
+    ft.focus_buf(a)
+    H.wait(1000, function()
+      return heading.children_folded == true
+    end, "Asks didn't fold on leaving it")
+    ft.focus_buf(ask)
+    H.wait(1000, function()
+      return heading.children_folded == nil
+    end, "Asks didn't unfold on going to an Ask")
+    ft.focus_buf(a)
+    H.wait(1000, function()
+      return heading.children_folded == true
+    end, "Asks didn't fold again")
+
+    -- In the bar, the row you're on counts, and leaving the bar goes back to the tab.
+    local tabbar = require "floatterm.tabbar"
+    tabbar.enter()
+    vim.api.nvim_win_set_cursor(0, { 1, 0 })
+    vim.api.nvim_exec_autocmds("CursorMoved", { buffer = vim.api.nvim_get_current_buf() })
+    H.wait(1000, function()
+      return heading.children_folded == nil
+    end, "Asks didn't unfold on its heading in the bar")
+    vim.api.nvim_set_current_win(ft.window())
+    H.wait(1000, function()
+      return heading.children_folded == true
+    end, "Asks didn't fold on leaving the bar")
+  end)
+
+  it("removes the Asks heading when the last Ask closes", function()
+    H.sleep_tab { label = "a" }
+    local first = asks.start("one", nil)
+    local second = asks.start("two", nil)
+    ft.close_tab(first)
+    H.wait(3000, function()
+      return ft.record(first) == nil
+    end, "first Ask didn't close")
+    H.flush()
+    assert.truthy(asks.group())
+    ft.close_tab(second)
+    H.wait(3000, function()
+      H.flush()
+      return asks.group() == nil
+    end, "the Asks heading stayed")
+  end)
+
+  it("remembers an Ask once its Claude has a session", function()
+    local buf = asks.start("where's the spec?", nil)
+    local record = ft.record(buf)
+    ft.update(buf, { session_id = "s1" })
+    local before = record.ask_answered_at
+    require("floatterm.claude").apply(record, { hook_event_name = "Stop" })
+    local history = asks.history()
+    assert.equals(1, #history)
+    assert.equals("s1", history[1].session_id)
+    assert.equals("where's the spec?", history[1].title)
+    assert.equals(record.cwd, history[1].cwd)
+    assert.is_number(history[1].asked_at)
+    assert.is_true(record.ask_answered_at >= before)
+    -- Answering again doesn't add it twice.
+    require("floatterm.claude").apply(record, { hook_event_name = "Stop" })
+    assert.equals(1, #asks.history())
+  end)
+
+  it("takes you to a tab by uid from floatterm-goto", function()
+    local a = H.sleep_tab { label = "a" }
+    asks.start("where's a?", nil)
+    assert.are_not.equal(a, ft.current_buf())
+    local result = goto_tab(ft.record(a).uid)
+    assert.equals(0, result.code, result.stderr)
+    assert.equals("ok", vim.trim(result.stdout))
+    assert.equals(a, ft.current_buf())
+  end)
+
+  it("says so when floatterm-goto gets a uid that isn't a tab", function()
+    H.sleep_tab { label = "a" }
+    local result = goto_tab "no-such-uid"
+    assert.equals(1, result.code)
+    assert.truthy(result.stderr:find("no tab", 1, true), result.stderr)
+  end)
+
+  it("adopts a tab as an Ask under the heading", function()
+    H.sleep_tab { label = "a" }
+    local b = H.sleep_tab { label = "b" }
+    asks.adopt(b)
+    groups.tidy()
+    assert.is_true(ft.record(b).ask)
+    assert.is_number(ft.record(b).ask_answered_at)
+    assert.equals(asks.group(), groups.parent(ft.record(b)))
+    assert.equals("asks", ft.tabs()[1].uid)
+    assert.equals(asks.group().buf, asks.ensure_group())
+  end)
+end)
