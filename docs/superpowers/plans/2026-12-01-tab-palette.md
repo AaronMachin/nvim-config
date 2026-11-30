@@ -18,6 +18,7 @@
 - Never reload modules in the live nvim; behaviour is checked through tests.
 - Keep test helpers in `tests/helpers.lua` (`H.isolate`, `H.sleep_tab`, `H.stub`, `H.fake_bin`, `H.script`, `H.wait`, `H.flush`).
 - `remote_spec.lua` tests are known to fail on and off; a failure there alone isn't caused by this work unless it repeats in `make test FILE=tests/remote_spec.lua` three times.
+- Everything must work on macOS and Linux (see `CLAUDE.md`): keys reach nvim on both, no macOS-only commands or paths.
 - Not in this plan: changing `cleanupPeriodDays` in `~/.claude/settings.json` (needs A's separate OK).
 
 ## Review Focus
