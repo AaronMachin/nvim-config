@@ -303,9 +303,11 @@ local function apply(record, event, pid)
   elseif name == "Stop" then
     claude.status = running_in_background(event) > 0 and "working" or "done"
     claude.needs_you_message = vim.NIL
-    -- An Ask's closing clock starts again from each answer (lua/floatterm/asks).
+    -- An Ask's closing clock starts again from each answer, and the answer is unread
+    -- until you've had it on screen (lua/floatterm/asks).
     if record.ask then
       claude.ask_answered_at = os.time()
+      claude.ask_replied_at = claude.ask_answered_at
     end
     floatterm.update(record.buf, claude)
     if record.ask then

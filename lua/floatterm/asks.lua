@@ -9,8 +9,10 @@
 -- or Stay here), and `bin/floatterm-goto <uid>` takes you there when you ask.
 -- The heading is folded unless you're on it or in an Ask, and goes once its last Ask
 -- closes. An Ask that has answered since you last had it on screen is unread
--- (ask_seen_at, set by M.mark_seen) and stays in view under the folded heading until
--- you've looked. Each Ask is remembered (asks.history) once its Claude has a session, so it
+-- (ask_replied_at, set by the Stop hook, later than ask_seen_at, set by M.mark_seen)
+-- and stays in view under the folded heading until you've looked. ask_answered_at is
+-- only the closing clock: keeping an Ask and letting it go restarts it without making
+-- the Ask unread. Each Ask is remembered (asks.history) once its Claude has a session, so it
 -- can be found again after it closes.
 --
 -- An Ask closes itself `ask_hours` (a setting) after Claude's last answer, unless Claude
@@ -226,8 +228,8 @@ end
 -- Whether Claude has answered in the Ask `record` since you last had it on screen.
 function M.is_unread(record)
   return M.is_ask(record)
-    and type(record.ask_answered_at) == "number"
-    and record.ask_answered_at > (tonumber(record.ask_seen_at) or 0)
+    and type(record.ask_replied_at) == "number"
+    and record.ask_replied_at > (tonumber(record.ask_seen_at) or 0)
 end
 
 -- Marks the Ask showing in the float as seen, so it folds away with the rest once you
@@ -240,7 +242,7 @@ function M.mark_seen()
   if not (record and floatterm.layout().open and M.is_unread(record)) then
     return
   end
-  floatterm.update(buf, { ask_seen_at = math.max(os.time(), record.ask_answered_at) })
+  floatterm.update(buf, { ask_seen_at = math.max(os.time(), record.ask_replied_at) })
 end
 
 -- How long, in seconds, before the Ask `record` closes, as of `now`: nil when it's kept,

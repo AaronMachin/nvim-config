@@ -227,6 +227,32 @@ describe("floatterm remote", function()
       assert.is_nil(popup_lines())
     end)
 
+    it("shows a file offer and a tab offer on the same tab in turn", function()
+      local asking = H.sleep_tab { label = "asking" }
+      local target = H.sleep_tab { label = "other" }
+      ft.focus_buf(target)
+      api.nvim_set_current_win(ft.window())
+      local file_id = remote.offer(ft.record(asking).id, file)
+      local tab_id = remote.offer_tab(ft.record(asking).id, ft.record(target).uid)
+      ft.focus_buf(asking)
+      api.nvim_set_current_win(ft.window())
+      settle()
+      local lines, win = popup_lines()
+      assert.truthy(lines, "no pop-up")
+      assert.equals(" plan.md", lines[1])
+      assert.truthy(vim.inspect(api.nvim_win_get_config(win).footer):find("1 more waiting", 1, true))
+      press "<Esc>"
+      assert.equals("not opened", remote.result(file_id))
+      assert.equals("", remote.result(tab_id))
+      settle()
+      lines = popup_lines()
+      assert.truthy(lines, "no second pop-up")
+      assert.truthy(vim.tbl_contains(lines, "  Esc  Stay here"), vim.inspect(lines))
+      press "<Esc>"
+      assert.equals("stayed", remote.result(tab_id))
+      assert.is_nil(popup_lines())
+    end)
+
     it("refuses a target that's no tab or session", function()
       H.stub(require "floatterm.sessions", "list", function()
         return {}

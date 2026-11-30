@@ -571,6 +571,7 @@ describe("restore", function()
           ask_question = "where's the spec?",
           ask_answered_at = 1700000000,
           ask_seen_at = 1700000100,
+          ask_replied_at = 1700000050,
           ask_kept = true,
         },
       },
@@ -585,7 +586,8 @@ describe("restore", function()
       r.save()
       local t = require("floatterm").tabs()[2]
       io.stdout:write(vim.json.encode { ask = t.ask, ask_question = t.ask_question,
-        ask_answered_at = t.ask_answered_at, ask_seen_at = t.ask_seen_at, ask_kept = t.ask_kept,
+        ask_answered_at = t.ask_answered_at, ask_seen_at = t.ask_seen_at, ask_replied_at = t.ask_replied_at,
+        ask_kept = t.ask_kept,
         parent_uid = t.parent_uid })
     ]],
       { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
@@ -597,6 +599,7 @@ describe("restore", function()
       ask_question = "where's the spec?",
       ask_answered_at = 1700000000,
       ask_seen_at = 1700000100,
+      ask_replied_at = 1700000050,
       ask_kept = true,
       parent_uid = "asks",
     }, tab)
@@ -604,6 +607,7 @@ describe("restore", function()
     assert.is_true(saved[2].ask)
     assert.equals(1700000000, saved[2].ask_answered_at)
     assert.equals(1700000100, saved[2].ask_seen_at)
+    assert.equals(1700000050, saved[2].ask_replied_at)
     assert.is_true(saved[2].ask_kept)
     assert.equals("where's the spec?", saved[2].ask_question)
   end)

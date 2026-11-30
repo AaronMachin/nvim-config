@@ -795,8 +795,8 @@ describe("tab bar", function()
       local read = asks_mod.start("read question", nil)
       ft.focus_buf(plain)
       local now = os.time()
-      ft.update(unread, { status = "done", ask_answered_at = now, ask_seen_at = now - 60 })
-      ft.update(read, { status = "done", ask_answered_at = now - 60, ask_seen_at = now - 30 })
+      ft.update(unread, { status = "done", ask_replied_at = now, ask_seen_at = now - 60 })
+      ft.update(read, { status = "done", ask_replied_at = now - 60, ask_seen_at = now - 30 })
       H.wait(1000, function()
         return asks_mod.group().children_folded == true
       end, "Asks didn't fold")
@@ -817,6 +817,32 @@ describe("tab bar", function()
       text = table.concat(draw(), "\n")
       assert.truthy(text:find("🔎 Asks", 1, true), text)
       assert.is_nil(text:find("question", 1, true), text)
+    end)
+
+    it("leaves an Ask folded away after p twice, since keeping it isn't an answer", function()
+      tabbar.setup()
+      local plain = H.sleep_tab { label = "shell" }
+      local buf = asks_mod.start("kept question", nil)
+      ft.focus_buf(plain)
+      local now = os.time()
+      ft.update(buf, { status = "done", ask_replied_at = now - 60, ask_seen_at = now - 30 })
+      draw()
+      tabbar.enter()
+      -- Up to the Ask (the heading unfolds while it's selected), then p twice.
+      api.nvim_win_set_cursor(0, { 1, 0 })
+      api.nvim_exec_autocmds("CursorMoved", { buffer = api.nvim_get_current_buf() })
+      press "j"
+      assert.equals(buf, tabbar.selected().buf)
+      press "p"
+      press "p"
+      assert.is_nil(ft.record(buf).ask_kept)
+      assert.is_false(asks_mod.is_unread(ft.record(buf)))
+      api.nvim_set_current_win(ft.window())
+      H.wait(1000, function()
+        return asks_mod.group().children_folded == true
+      end, "Asks didn't fold on leaving the bar")
+      local text = table.concat(draw(), "\n")
+      assert.is_nil(text:find("kept question", 1, true), text)
     end)
 
     it("lists p on an Ask only, and p keeps it", function()

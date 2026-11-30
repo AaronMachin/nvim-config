@@ -422,13 +422,14 @@ local function snapshot()
       children_folded = record.children_folded,
       workstream_slug = record.workstream_slug,
       workstream_asked = record.workstream_asked,
-      -- An Ask (lua/floatterm/asks): its question, when Claude last answered (its
-      -- closing clock), when you last had it on screen (unread until then) and whether
-      -- you kept it.
+      -- An Ask (lua/floatterm/asks): its question, its closing clock, when Claude last
+      -- replied and when you last had it on screen (unread between the two), and
+      -- whether you kept it.
       ask = record.ask,
       ask_question = record.ask_question,
       ask_answered_at = record.ask_answered_at,
       ask_seen_at = record.ask_seen_at,
+      ask_replied_at = record.ask_replied_at,
       ask_started_at = record.ask_started_at,
       ask_kept = record.ask_kept,
     }
@@ -627,6 +628,7 @@ local function placed(tab)
     ask_question = tab.ask_question or vim.NIL,
     ask_answered_at = tab.ask_answered_at or vim.NIL,
     ask_seen_at = tab.ask_seen_at or vim.NIL,
+    ask_replied_at = tab.ask_replied_at or vim.NIL,
     ask_started_at = tab.ask_started_at or vim.NIL,
     ask_kept = tab.ask_kept or vim.NIL,
   }
@@ -671,6 +673,7 @@ local function reopen(tab, report)
       -- comes back as an ordinary Claude tab, out from under Asks.
       fields.ask, fields.ask_question, fields.ask_answered_at = vim.NIL, vim.NIL, vim.NIL
       fields.ask_started_at, fields.ask_kept, fields.ask_seen_at = vim.NIL, vim.NIL, vim.NIL
+      fields.ask_replied_at = vim.NIL
       if tab.parent_uid == require("floatterm.asks").UID then
         fields.parent_uid = vim.NIL
       end
@@ -710,6 +713,7 @@ local function reopen(tab, report)
     ask_question = tab.ask_question or vim.NIL,
     ask_answered_at = tab.ask_answered_at or vim.NIL,
     ask_seen_at = tab.ask_seen_at or vim.NIL,
+    ask_replied_at = tab.ask_replied_at or vim.NIL,
     ask_started_at = tab.ask_started_at or vim.NIL,
     ask_kept = tab.ask_kept or vim.NIL,
     note_id = tab.note_id or vim.NIL,
