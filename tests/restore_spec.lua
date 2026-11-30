@@ -637,4 +637,88 @@ describe("restore", function()
     assert.truthy(args:find("--resume s8 --append-system-prompt", 1, true))
     assert.truthy(args:find("A opened you to help them find their way", 1, true))
   end)
+
+  it("tells a restored Ask about every tab, by opening Asks after the others", function()
+    local transcript = H.write(H.tmpdir "t" .. "/s7.jsonl", "{}\n")
+    write_set(dir, project, "a", {
+      saved_at = 1,
+      tabs = {
+        { kind = "group", uid = "asks", label = "Asks", cwd = project, made_by = "asks" },
+        {
+          kind = "claude",
+          uid = "q3",
+          parent_uid = "asks",
+          cwd = project,
+          label = "which tab?",
+          session_id = "s7",
+          transcript_path = transcript,
+          ask = true,
+          ask_question = "which tab?",
+        },
+        { uid = "z1", cwd = project, label = "zebra-shell" },
+        { uid = "z2", cwd = project, label = "yak-shell" },
+      },
+    })
+    local out = H.child(
+      project,
+      [[
+      local r = require "floatterm.restore"
+      r.setup()
+      r.restore()
+      vim.wait(300, function() return false end, 20)
+      local uids = {}
+      for _, t in ipairs(require("floatterm").tabs()) do
+        table.insert(uids, t.uid)
+      end
+      io.stdout:write(vim.json.encode(uids))
+    ]],
+      { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
+    )
+    local args = H.read(claude_log)
+    assert.truthy(args:find("zebra-shell", 1, true), args)
+    assert.truthy(args:find("yak-shell", 1, true), args)
+    -- Asks still sit first in the bar.
+    local ok, uids = pcall(vim.json.decode, out)
+    assert(ok, out)
+    assert.same({ "asks", "q3", "z1", "z2" }, uids)
+  end)
+
+  it("reopens an Ask with no conversation yet as an ordinary Claude tab", function()
+    write_set(dir, project, "a", {
+      saved_at = 1,
+      tabs = {
+        { kind = "group", uid = "asks", label = "Asks", cwd = project, made_by = "asks" },
+        {
+          kind = "claude",
+          uid = "q4",
+          parent_uid = "asks",
+          cwd = project,
+          label = "never answered",
+          session_id = "never-written",
+          ask = true,
+          ask_question = "never answered",
+          ask_answered_at = 1700000000,
+        },
+      },
+    })
+    local out = H.child(
+      project,
+      [[
+      local r = require "floatterm.restore"
+      r.setup()
+      r.restore()
+      vim.wait(300, function() return false end, 20)
+      local tabs = {}
+      for _, t in ipairs(require("floatterm").tabs()) do
+        table.insert(tabs, { uid = t.uid, ask = t.ask or false, ask_question = t.ask_question or false,
+          parent_uid = t.parent_uid or false })
+      end
+      io.stdout:write(vim.json.encode(tabs))
+    ]],
+      { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
+    )
+    local ok, tabs = pcall(vim.json.decode, out)
+    assert(ok, out)
+    assert.same({ { uid = "q4", ask = false, ask_question = false, parent_uid = false } }, tabs)
+  end)
 end)

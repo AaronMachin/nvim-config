@@ -169,6 +169,25 @@ describe("sessions", function()
     assert.equals(asks.UID, require("floatterm.groups").parent(record).uid)
   end)
 
+  it("closes a reopened Ask once its time is up", function()
+    fake_claude()
+    transcript(root, "-p1", "a1", { cwd = folder })
+    H.write(
+      asks.history_path,
+      vim.json.encode { { session_id = "a1", title = "where is the spec?", cwd = folder, asked_at = 1 } }
+    )
+    local other = H.sleep_tab { label = "other" }
+    local buf = sessions.reopen(sessions.list()[1])
+    -- `claude --resume` waits for you, so it reads as done and its clock runs.
+    assert.equals("done", ft.record(buf).status)
+    ft.focus_buf(other)
+    ft.hide()
+    asks.tick(os.time() + 4 * 3600 + 1)
+    H.wait(3000, function()
+      return ft.record(buf) == nil
+    end, "the reopened Ask never closed")
+  end)
+
   it("refuses a session whose folder is gone", function()
     transcript(root, "-p1", "gone1", { cwd = "/nope" })
     local buf, err = sessions.reopen(sessions.list()[1])

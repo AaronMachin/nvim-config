@@ -661,10 +661,18 @@ local function reopen(tab, report)
   -- Claude tab.
   if not (tab.session_id and has_transcript(tab)) then
     local fresh = require("agent").open(tab.cwd, { label = tab.label, show = false })
-    floatterm.update(
-      fresh,
+    local fields =
       vim.tbl_extend("force", placed(tab), { note_id = tab.note_id or vim.NIL, notes_on = tab.notes_on or vim.NIL })
-    )
+    if tab.ask then
+      -- A fresh claude has no question to answer, so it would never close as an Ask: it
+      -- comes back as an ordinary Claude tab, out from under Asks.
+      fields.ask, fields.ask_question, fields.ask_answered_at = vim.NIL, vim.NIL, vim.NIL
+      fields.ask_started_at, fields.ask_kept = vim.NIL, vim.NIL
+      if tab.parent_uid == require("floatterm.asks").UID then
+        fields.parent_uid = vim.NIL
+      end
+    end
+    floatterm.update(fresh, fields)
     report.opened = report.opened + 1
     table.insert(report.fresh, name_of(tab))
     return false
@@ -762,14 +770,20 @@ local function open_set(set, copy)
     pcall(function()
       require("lazy").load { plugins = { "claudecode.nvim" } }
     end)
+    -- Asks open last, so the tab list in their system prompt has every other tab in it
+    -- (lua/floatterm/groups still puts them first in the bar).
+    local tabs, asks = {}, {}
     for _, tab in ipairs(vim.deepcopy(set.tabs)) do
       if type(tab) == "table" then
-        local ok, result = pcall(reopen, tab, report)
-        if not ok then
-          not_reopened(report, tab, (tostring(result):gsub("^.-:%d+: ", "")))
-        elseif result then
-          resumed = true
-        end
+        table.insert(tab.ask and asks or tabs, tab)
+      end
+    end
+    for _, tab in ipairs(vim.list_extend(tabs, asks)) do
+      local ok, result = pcall(reopen, tab, report)
+      if not ok then
+        not_reopened(report, tab, (tostring(result):gsub("^.-:%d+: ", "")))
+      elseif result then
+        resumed = true
       end
     end
   end

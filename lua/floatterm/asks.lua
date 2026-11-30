@@ -10,8 +10,8 @@
 -- can be found again after it closes.
 --
 -- An Ask closes itself `ask_hours` (a setting) after Claude's last answer, unless Claude
--- is working in it, it's waiting on you, it's on screen, or you kept it with `p` in the
--- bar. A 30-second timer (asks.setup) checks.
+-- is working in it, it's waiting on you, it's the tab you were last in (on screen or
+-- hidden), or you kept it with `p` in the bar. A 30-second timer (asks.setup) checks.
 
 local M = {}
 
@@ -67,10 +67,13 @@ function M.ensure_group()
 end
 
 -- Makes the tab `buf` an Ask under the Asks heading. For a new Ask, and for reopening
--- a closed one. Its closing clock starts now.
+-- a closed one. Its closing clock starts now. A tab with no status yet (a reopened one,
+-- waiting for you) is done, since only a done Ask closes on its own.
 function M.adopt(buf)
   local group = M.ensure_group()
-  ft().update(buf, { ask = true, ask_answered_at = os.time() })
+  local record = ft().record(buf)
+  local status = record and record.status == nil and "done" or nil
+  ft().update(buf, { ask = true, ask_answered_at = os.time(), status = status })
   require("floatterm.groups").set_parent(buf, group)
 end
 
@@ -158,7 +161,8 @@ function M.start(question, from_record)
     label = vim.fn.strcharpart(one_line(question), 0, 30),
     show = true,
   })
-  floatterm.update(buf, { ask_question = question, ask_started_at = os.time() })
+  -- Claude starts on the question straight away.
+  floatterm.update(buf, { ask_question = question, ask_started_at = os.time(), status = "working" })
   M.adopt(buf)
   floatterm.focus_buf(buf)
   return buf
@@ -209,14 +213,16 @@ function M.format_left(seconds)
 end
 
 -- Closes every Ask whose time is up (as of `now`), the way x does without the question.
--- An Ask on screen waits until it isn't; one Claude is working in or waiting on you in
--- isn't `done`, so time_left leaves it alone.
+-- The Ask you were last in waits until you go to another tab, even with the float
+-- hidden, since Ctrl+\ brings it back with whatever you'd half typed; one Claude is
+-- working in or waiting on you in isn't `done`, so time_left leaves it alone.
 function M.tick(now)
   local floatterm = ft()
   now = now or os.time()
+  local current = floatterm.current_buf()
   for _, record in ipairs(vim.list_slice(floatterm.tabs())) do
     local left = M.time_left(record, now)
-    if left and left <= 0 and not (floatterm.window() and floatterm.is_showing(record.buf)) then
+    if left and left <= 0 and record.buf ~= current then
       floatterm.close_tab(record.buf)
     end
   end
