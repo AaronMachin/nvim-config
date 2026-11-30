@@ -18,6 +18,8 @@ M.defaults = {
   -- (left/right).
   dock_sizes = { large = 0.9, small = 0.2 },
   hints = true,
+  -- Hours after Claude's last answer that an Ask (lua/floatterm/asks) closes by itself.
+  ask_hours = 4,
   reopen_tabs = true,
   -- The Claude sessions bookmark in the top right of the editor.
   bookmark = true,

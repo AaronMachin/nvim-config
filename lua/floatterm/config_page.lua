@@ -59,6 +59,7 @@ local ROWS = {
     choices = { { "emoji", "emoji" }, { "symbols", "symbols" }, { "off", "off" } },
     note = "symbols where emoji show badly",
   },
+  { key = "ask_hours", label = "Asks close after (hours)", number = { min = 1, max = 72, step = 1 } },
   { key = "hints", label = "Key hints", choices = { { true, "shown" }, { false, "hidden" } } },
   { key = "reopen_tabs", label = "Reopen tabs on start", choices = { { true, "yes" }, { false, "no" } } },
   { key = "bookmark", label = "Claude bookmark", choices = { { true, "shown" }, { false, "hidden" } } },

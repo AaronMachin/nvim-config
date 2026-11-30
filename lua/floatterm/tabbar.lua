@@ -110,6 +110,17 @@ end
 local function state_text(record)
   local state = M.state(record)
   local text = state.glyph .. " " .. state.word
+  -- A done Ask says when it closes (yellow in the last 15 minutes), or that it's kept.
+  local asks = require "floatterm.asks"
+  if asks.is_ask(record) and record.status == "done" then
+    if record.ask_kept then
+      return text .. " · kept", state.hl
+    end
+    local left = asks.time_left(record, os.time())
+    if left then
+      return text .. " · closes in " .. asks.format_left(left), left <= 15 * 60 and "FloatTermNeedsYou" or state.hl
+    end
+  end
   if record.status and record.status_since then
     text = text .. " · " .. elapsed(record.status_since)
   end
@@ -211,15 +222,23 @@ local function truncate(chunks, width)
   return out
 end
 
+-- A group heading's name as the bar shows it: the Asks heading carries its count.
+local function heading_name(record)
+  local name = require("floatterm").name(record)
+  if record.uid == require("floatterm.asks").UID then
+    return "🔎 Asks · " .. #require("floatterm.groups").children(record)
+  end
+  return name
+end
+
 -- Down the left side: two lines per tab. The first says what the tab is (a Claude
 -- tab's summary, a shell's command); the second its state, then its folder (or the
 -- name it was given with r), which is cut first when the bar is narrow. When the tabs
 -- don't fit, the blank lines between tabs go, then the bar scrolls.
 local function vertical_tab(record, row)
   if record.kind == "group" then
-    local name = require("floatterm").name(record)
-    local line = { { (row.folded and "▸ " or "▾ ") .. name, "FloatTermGroup" } }
-    if row.folded then
+    local line = { { (row.folded and "▸ " or "▾ ") .. heading_name(record), "FloatTermGroup" } }
+    if row.folded and record.uid ~= require("floatterm.asks").UID then
       table.insert(line, { " · " .. row.folded, "FloatTermWorking" })
     end
     return { line }
@@ -254,7 +273,9 @@ local function vertical_tab(record, row)
   if #require("floatterm.remote").waiting(record) > 0 then
     table.insert(second, { " 📄", nil })
   end
-  table.insert(second, { " · " .. name, "FloatTermWorking" })
+  -- A kept Ask leads its name with its A number and 📌.
+  local kept = record.ask_kept and require("floatterm.numbers").label(record)
+  table.insert(second, { " · " .. (kept and (kept .. " 📌 ") or "") .. name, "FloatTermWorking" })
   -- A tab marked done (lua/floatterm/marks) in the dim colour all over.
   local marks = require "floatterm.marks"
   if marks.is_done(record) then
@@ -365,7 +386,7 @@ end
 local function horizontal_tab(record, level, cap, row)
   local parts = {}
   if record.kind == "group" then
-    table.insert(parts, { (row.folded and "▸ " or "▾ ") .. require("floatterm").name(record), "FloatTermGroup" })
+    table.insert(parts, { (row.folded and "▸ " or "▾ ") .. heading_name(record), "FloatTermGroup" })
   elseif record.kind == "claude" then
     local text, hl = state_text(record)
     table.insert(parts, { text, hl })
@@ -407,7 +428,7 @@ local function horizontal_tab(record, level, cap, row)
   if require("floatterm.notes").has_notes(record) then
     table.insert(chunks, 2, { " ✎", nil })
   end
-  if row.folded then
+  if row.folded and record.uid ~= require("floatterm.asks").UID then
     table.insert(chunks, 2, { (record.kind == "group" and " · " or " ▸") .. row.folded, "FloatTermWorking" })
   end
   local icon = require("floatterm.emoji").icon(record)
@@ -935,7 +956,7 @@ local function hint_rows(record, width)
   -- A command too long for the popup, and whether it's showing in full.
   local long_command, full = false, false
   if record.kind == "group" then
-    table.insert(rows, { { "▾ " .. floatterm.name(record), "FloatTermGroup" } })
+    table.insert(rows, { { "▾ " .. heading_name(record), "FloatTermGroup" } })
     kind = "Group heading"
   elseif record.kind == "claude" then
     local text, hl = state_text(record)
@@ -989,6 +1010,9 @@ local function hint_rows(record, width)
   table.insert(keys, { "t", "put a label on it" })
   if record.kind == "claude" then
     table.insert(keys, { "s", "all of Claude's summary" })
+  end
+  if require("floatterm.asks").is_ask(record) then
+    table.insert(keys, { "p", record.ask_kept and "let it close" or "keep" })
   end
   if choosing_mark then
     -- `t` is waiting for its second key: the labels instead.
@@ -1283,6 +1307,14 @@ function M.map_bar_keys(buf)
       require("floatterm.groups").pick_parent(record.buf)
     end
   end, "tab bar put this tab under another")
+  -- p keeps an Ask from closing on its own (k already moves up here).
+  map("p", function()
+    local record = selected_record()
+    if record and require("floatterm.asks").is_ask(record) then
+      require("floatterm.asks").toggle_keep(record.buf)
+      M.redraw()
+    end
+  end, "tab bar keep this Ask, or let it close")
   map("za", function()
     local record = selected_record()
     local folded = record and require("floatterm.groups").toggle_fold(record.buf)

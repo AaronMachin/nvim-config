@@ -8,6 +8,10 @@
 -- The heading is folded unless you're on it or in an Ask, and goes once its last Ask
 -- closes. Each Ask is remembered (asks.history) once its Claude has a session, so it
 -- can be found again after it closes.
+--
+-- An Ask closes itself `ask_hours` (a setting) after Claude's last answer, unless Claude
+-- is working in it, it's waiting on you, it's on screen, or you kept it with `p` in the
+-- bar. A 30-second timer (asks.setup) checks.
 
 local M = {}
 
@@ -145,14 +149,16 @@ end
 function M.start(question, from_record)
   local floatterm = ft()
   local cwd = from_record and from_record.cwd or vim.uv.cwd()
-  local argv = { "claude", "--append-system-prompt", M.prompt_for(question, from_record), "--add-dir", projects_dir() }
+  -- "--" ends the options, so a question starting with "-" isn't read as one.
+  local argv =
+    { "claude", "--append-system-prompt", M.prompt_for(question, from_record), "--add-dir", projects_dir(), "--" }
   table.insert(argv, question)
   local buf = require("agent").open(cwd, {
     argv = argv,
     label = vim.fn.strcharpart(one_line(question), 0, 30),
     show = true,
   })
-  floatterm.update(buf, { ask_question = question })
+  floatterm.update(buf, { ask_question = question, ask_started_at = os.time() })
   M.adopt(buf)
   floatterm.focus_buf(buf)
   return buf
@@ -175,6 +181,75 @@ function M.sync_fold(selected_record)
   end
   floatterm.update(group.buf, { children_folded = folded or vim.NIL })
   return true
+end
+
+-- How long, in seconds, before the Ask `record` closes, as of `now`: nil when it's kept,
+-- not done, or Claude hasn't answered yet. Zero or less means its time is up.
+function M.time_left(record, now)
+  if not (M.is_ask(record) and record.status == "done" and not record.ask_kept) then
+    return nil
+  end
+  if type(record.ask_answered_at) ~= "number" then
+    return nil
+  end
+  return record.ask_answered_at + require("floatterm.settings").get "ask_hours" * 3600 - (now or os.time())
+end
+
+-- `seconds` as "1h 10m", "45m" or "under a minute". Rounds up, so the bar never says
+-- less than what's left.
+function M.format_left(seconds)
+  if seconds < 60 then
+    return "under a minute"
+  end
+  local minutes = math.ceil(seconds / 60)
+  if minutes < 60 then
+    return minutes .. "m"
+  end
+  return ("%dh %dm"):format(math.floor(minutes / 60), minutes % 60)
+end
+
+-- Closes every Ask whose time is up (as of `now`), the way x does without the question.
+-- An Ask on screen waits until it isn't; one Claude is working in or waiting on you in
+-- isn't `done`, so time_left leaves it alone.
+function M.tick(now)
+  local floatterm = ft()
+  now = now or os.time()
+  for _, record in ipairs(vim.list_slice(floatterm.tabs())) do
+    local left = M.time_left(record, now)
+    if left and left <= 0 and not (floatterm.window() and floatterm.is_showing(record.buf)) then
+      floatterm.close_tab(record.buf)
+    end
+  end
+end
+
+-- Keeps the Ask in `buf` from closing, or lets it close again from now.
+function M.toggle_keep(buf)
+  local record = ft().record(buf)
+  if not M.is_ask(record) then
+    return
+  end
+  if record.ask_kept then
+    ft().update(buf, { ask_kept = vim.NIL, ask_answered_at = os.time() })
+  else
+    ft().update(buf, { ask_kept = true })
+  end
+end
+
+local timer = nil
+
+-- Starts the 30-second check that closes Asks. Call once at startup.
+function M.setup()
+  if timer then
+    return
+  end
+  timer = vim.uv.new_timer()
+  timer:start(
+    30000,
+    30000,
+    vim.schedule_wrap(function()
+      pcall(M.tick)
+    end)
+  )
 end
 
 -- Every remembered Ask, newest first: { session_id, title, cwd, asked_at }.
@@ -205,7 +280,7 @@ function M.remember(record)
     session_id = record.session_id,
     title = record.ask_question or ft().name(record),
     cwd = record.cwd,
-    asked_at = os.time(),
+    asked_at = record.ask_started_at or os.time(),
   })
   while #list > HISTORY_MAX do
     table.remove(list)

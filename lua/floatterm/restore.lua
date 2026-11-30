@@ -427,6 +427,7 @@ local function snapshot()
       ask = record.ask,
       ask_question = record.ask_question,
       ask_answered_at = record.ask_answered_at,
+      ask_started_at = record.ask_started_at,
       ask_kept = record.ask_kept,
     }
     if record.kind == "group" then
@@ -623,6 +624,7 @@ local function placed(tab)
     ask = tab.ask or vim.NIL,
     ask_question = tab.ask_question or vim.NIL,
     ask_answered_at = tab.ask_answered_at or vim.NIL,
+    ask_started_at = tab.ask_started_at or vim.NIL,
     ask_kept = tab.ask_kept or vim.NIL,
   }
 end
@@ -691,6 +693,7 @@ local function reopen(tab, report)
     ask = tab.ask or vim.NIL,
     ask_question = tab.ask_question or vim.NIL,
     ask_answered_at = tab.ask_answered_at or vim.NIL,
+    ask_started_at = tab.ask_started_at or vim.NIL,
     ask_kept = tab.ask_kept or vim.NIL,
     note_id = tab.note_id or vim.NIL,
     notes_on = tab.notes_on or vim.NIL,

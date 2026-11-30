@@ -60,6 +60,7 @@ describe("settings page", function()
       "Tab bar width",
       "Starting position",
       "Docked sizes",
+      "Asks close after (hours)",
       "Key hints",
       "Reopen tabs on start",
       "Claude bookmark",

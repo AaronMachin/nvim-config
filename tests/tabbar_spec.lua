@@ -665,6 +665,88 @@ describe("tab bar", function()
       assert.truthy(line:find("▶", 1, true))
     end)
   end)
+
+  describe("Asks", function()
+    local asks_mod
+
+    local function press(text)
+      api.nvim_feedkeys(api.nvim_replace_termcodes(text, true, false, true), "x", false)
+    end
+
+    -- The highlight on `text` on whichever bar line holds it, or nil.
+    local function highlight_of(text)
+      local lines = draw()
+      local buf = api.nvim_win_get_buf(tabbar.window())
+      for row, line in ipairs(lines) do
+        local col = line:find(text, 1, true)
+        if col then
+          local found
+          for _, mark in ipairs(api.nvim_buf_get_extmarks(buf, -1, { row - 1, 0 }, { row - 1, -1 }, { details = true })) do
+            local d = mark[4]
+            if mark[3] <= col - 1 and (d.end_col or 0) > col - 1 and d.priority == 200 then
+              found = d.hl_group
+            end
+          end
+          return found
+        end
+      end
+    end
+
+    local function ask_tab(fields)
+      local buf = asks_mod.start("q", nil)
+      ft.update(buf, fields)
+      return buf
+    end
+
+    before_each(function()
+      asks_mod = require "floatterm.asks"
+    end)
+
+    it("heads the Asks with a count", function()
+      H.sleep_tab { label = "shell" }
+      ask_tab { status = "done" }
+      ask_tab { status = "done" }
+      local text = table.concat(draw(), "\n")
+      assert.truthy(text:find("🔎 Asks · 2", 1, true), text)
+    end)
+
+    it("shows when an Ask closes, yellow in its last 15 minutes, and 📌 when kept", function()
+      settings.set("tabbar_width", 44)
+      local total = settings.get "ask_hours" * 3600
+      local buf = ask_tab { status = "done", ask_answered_at = os.time() - (total - 70 * 60) }
+      assert.truthy(table.concat(draw(), "\n"):find("closes in 1h 10m", 1, true))
+      assert.is_not.equals("FloatTermNeedsYou", highlight_of "closes in 1h 10m")
+      ft.update(buf, { ask_answered_at = os.time() - (total - 10 * 60) })
+      assert.truthy(table.concat(draw(), "\n"):find("closes in 10m", 1, true))
+      assert.equals("FloatTermNeedsYou", highlight_of "closes in 10m")
+      ft.update(buf, { ask_kept = true })
+      local text = table.concat(draw(), "\n")
+      assert.truthy(text:find("📌", 1, true), text)
+      assert.truthy(text:find("kept", 1, true), text)
+      assert.truthy(text:find("A1", 1, true), text)
+    end)
+
+    it("lists p on an Ask only, and p keeps it", function()
+      local plain = claude_tab { label = "plain", status = "done" }
+      local buf = ask_tab { status = "done", ask_answered_at = os.time() }
+      draw()
+      tabbar.enter()
+      local lines = tabbar.hint_lines()
+      local found
+      for _, line in ipairs(lines) do
+        found = found or line:find "^p +keep"
+      end
+      assert.truthy(found, vim.inspect(lines))
+      press "p"
+      assert.is_true(ft.record(buf).ask_kept)
+      assert.truthy(vim.tbl_contains(tabbar.hint_lines(), "p      let it close"))
+      ft.focus_buf(plain)
+      tabbar.enter()
+      for _, line in ipairs(tabbar.hint_lines()) do
+        assert.is_nil(line:find "^p ")
+      end
+    end)
+  end)
 end)
 
 describe("bookmark", function()
