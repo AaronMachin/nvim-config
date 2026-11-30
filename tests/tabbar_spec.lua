@@ -726,6 +726,66 @@ describe("tab bar", function()
       assert.truthy(text:find("A1", 1, true), text)
     end)
 
+    it("puts the A numbers on the folded Asks heading while the bar numbers tabs", function()
+      local plain = H.sleep_tab { label = "shell" }
+      ask_tab { status = "done" }
+      ask_tab { status = "done" }
+      ask_tab { status = "done" }
+      ft.focus_buf(plain)
+      ft.update(asks_mod.group().buf, { children_folded = true })
+      tabbar.show_numbers(require("floatterm.numbers").all())
+      local text = table.concat(draw(), "\n")
+      assert.truthy(text:find("🔎 Asks · A1-A3", 1, true), text)
+      settings.set("tabbar", "top")
+      text = table.concat(draw(), "\n")
+      assert.truthy(text:find("🔎 Asks · A1-A3", 1, true), text)
+      tabbar.show_numbers(nil)
+      text = table.concat(draw(), "\n")
+      assert.truthy(text:find("🔎 Asks · 3", 1, true), text)
+      assert.is_nil(text:find("A1-A3", 1, true), text)
+    end)
+
+    it("offers no g on an Ask, and no r, g or x on the Asks heading", function()
+      H.sleep_tab { label = "shell" }
+      ask_tab { status = "done" }
+      draw()
+      tabbar.enter()
+      local function keys_listed()
+        local listed = {}
+        for _, line in ipairs(tabbar.hint_lines()) do
+          local key = line:match "^(%S+)  "
+          if key then
+            listed[key] = true
+          end
+        end
+        return listed
+      end
+      local on_ask = keys_listed()
+      assert.is_nil(on_ask.g, vim.inspect(tabbar.hint_lines()))
+      assert.truthy(on_ask.x)
+      -- Up to the heading, the bar's first row.
+      api.nvim_win_set_cursor(0, { 1, 0 })
+      api.nvim_exec_autocmds("CursorMoved", { buffer = api.nvim_get_current_buf() })
+      local on_heading = keys_listed()
+      assert.truthy(tabbar.hint_lines()[1]:find("Asks", 1, true), vim.inspect(tabbar.hint_lines()))
+      assert.is_nil(on_heading.g, vim.inspect(tabbar.hint_lines()))
+      assert.is_nil(on_heading.r, vim.inspect(tabbar.hint_lines()))
+      assert.is_nil(on_heading.x, vim.inspect(tabbar.hint_lines()))
+      -- And the keys do nothing there: no rename prompt, no question.
+      local asked = {}
+      H.stub(vim.ui, "input", function(opts)
+        table.insert(asked, opts.prompt)
+      end)
+      H.stub(vim.ui, "select", function(_, opts)
+        table.insert(asked, opts.prompt)
+      end)
+      press "r"
+      press "x"
+      press "g"
+      assert.same({}, asked)
+      assert.truthy(asks_mod.group())
+    end)
+
     it("lists p on an Ask only, and p keeps it", function()
       local plain = claude_tab { label = "plain", status = "done" }
       local buf = ask_tab { status = "done", ask_answered_at = os.time() }

@@ -281,6 +281,44 @@ describe("tab groups", function()
       end, "the empty group heading should go")
     end)
 
+    it("leaves the Asks heading and Asks out of g's choices", function()
+      local asks = require "floatterm.asks"
+      local a = H.sleep_tab { label = "a" }
+      local b = H.sleep_tab { label = "b" }
+      local ask = H.sleep_tab { label = "ask" }
+      asks.adopt(ask)
+      groups.tidy()
+      local offered
+      local show = tabbar.show_numbers
+      H.stub(tabbar, "show_numbers", function(map)
+        offered = offered or map
+        return show(map)
+      end)
+      H.answer_input ""
+      groups.pick_parent(b)
+      assert.truthy(offered)
+      assert.equals(1, offered[ft.record(a)])
+      assert.is_nil(offered[asks.group()])
+      assert.is_nil(offered[ft.record(ask)])
+      assert.equals(1, vim.tbl_count(offered))
+    end)
+
+    it("won't put an Ask or the Asks heading under anything", function()
+      local asks = require "floatterm.asks"
+      H.sleep_tab { label = "a" }
+      local ask = H.sleep_tab { label = "ask" }
+      asks.adopt(ask)
+      groups.tidy()
+      local prompts = H.answer_input "1"
+      local messages = H.capture_notify()
+      groups.pick_parent(ask)
+      groups.pick_parent(asks.group().buf)
+      assert.same({}, prompts)
+      assert.equals(asks.UID, ft.record(ask).parent_uid)
+      assert.is_nil(asks.group().parent_uid)
+      assert.is_not_nil(H.notified(messages, "Asks stay under Asks"))
+    end)
+
     it("keeps the Asks heading first among the top-level tabs", function()
       local x = H.sleep_tab { label = "x" }
       local ask = H.sleep_tab { label = "ask" }

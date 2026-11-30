@@ -92,10 +92,18 @@ describe("actions", function()
     assert.truthy(find(list, "Let this Ask close again"))
     assert.is_nil(find(list, "Keep this Ask"))
 
+    -- An Ask stays under Asks, so it can't be put under anything else.
+    assert.is_nil(find(list, "Put under another tab or a group"))
+    assert.is_nil(find(list, "New group"))
+    assert.truthy(find(actions.list(ft.record(plain)), "Put under another tab or a group"))
+
     local group = groups.new_group_for(plain, "Mine")
     assert.truthy(find(actions.list(ft.record(group)), "Delete group"))
     assert.is_nil(find(actions.list(ft.record(group)), "Mark done"))
-    assert.is_nil(find(actions.list(ft.record(asks.group().buf)), "Delete group"))
+    local heading = actions.list(ft.record(asks.group().buf))
+    for _, name in ipairs { "Delete group", "Put under another tab or a group", "Close tab", "Rename tab" } do
+      assert.is_nil(find(heading, name), name)
+    end
 
     local none = names(actions.list(nil))
     for _, name in ipairs { "Close tab", "Rename tab", "Mark done", "Notes on / off", "New group" } do

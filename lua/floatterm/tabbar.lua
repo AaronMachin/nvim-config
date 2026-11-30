@@ -222,13 +222,32 @@ local function truncate(chunks, width)
   return out
 end
 
--- A group heading's name as the bar shows it: the Asks heading carries its count.
-local function heading_name(record)
+-- Whether `record` is the Asks heading (lua/floatterm/asks).
+local function is_asks_heading(record)
+  return record.uid == require("floatterm.asks").UID
+end
+
+-- A group heading's name as the bar shows it: the Asks heading carries its count, or,
+-- folded while the bar numbers the tabs (the palette), its Asks' numbers ("A1-A3"),
+-- since its rows are hidden.
+local function heading_name(record, folded)
   local name = require("floatterm").name(record)
-  if record.uid == require("floatterm.asks").UID then
-    return "🔎 Asks · " .. #require("floatterm.groups").children(record)
+  if not is_asks_heading(record) then
+    return name
   end
-  return name
+  local children = require("floatterm.groups").children(record)
+  if folded and numbers then
+    local labels = {}
+    for _, child in ipairs(children) do
+      if numbers[child] then
+        table.insert(labels, tostring(numbers[child]))
+      end
+    end
+    if #labels > 0 then
+      return "🔎 Asks · " .. labels[1] .. (#labels > 1 and ("-" .. labels[#labels]) or "")
+    end
+  end
+  return "🔎 Asks · " .. #children
 end
 
 -- Down the left side: two lines per tab. The first says what the tab is (a Claude
@@ -237,7 +256,7 @@ end
 -- don't fit, the blank lines between tabs go, then the bar scrolls.
 local function vertical_tab(record, row)
   if record.kind == "group" then
-    local line = { { (row.folded and "▸ " or "▾ ") .. heading_name(record), "FloatTermGroup" } }
+    local line = { { (row.folded and "▸ " or "▾ ") .. heading_name(record, row.folded), "FloatTermGroup" } }
     if row.folded and record.uid ~= require("floatterm.asks").UID then
       table.insert(line, { " · " .. row.folded, "FloatTermWorking" })
     end
@@ -386,7 +405,7 @@ end
 local function horizontal_tab(record, level, cap, row)
   local parts = {}
   if record.kind == "group" then
-    table.insert(parts, { (row.folded and "▸ " or "▾ ") .. heading_name(record), "FloatTermGroup" })
+    table.insert(parts, { (row.folded and "▸ " or "▾ ") .. heading_name(record, row.folded), "FloatTermGroup" })
   elseif record.kind == "claude" then
     local text, hl = state_text(record)
     table.insert(parts, { text, hl })
@@ -985,11 +1004,16 @@ local function hint_rows(record, width)
   table.insert(rows, { { "", nil } })
 
   local move = is_horizontal() and "H / L" or "K / J"
-  local keys = {
-    { "Enter", "open it" },
-    { "r", "rename" },
-    { "g", "put under another tab" },
-  }
+  -- The Asks heading can't be renamed or closed, and neither it nor an Ask moves out
+  -- of Asks.
+  local heading = is_asks_heading(record)
+  local keys = { { "Enter", "open it" } }
+  if not heading then
+    table.insert(keys, { "r", "rename" })
+  end
+  if not (heading or require("floatterm.asks").is_ask(record)) then
+    table.insert(keys, { "g", "put under another tab" })
+  end
   if under > 0 then
     table.insert(keys, {
       "za",
@@ -1005,7 +1029,9 @@ local function hint_rows(record, width)
   table.insert(keys, { move, "move earlier / later" })
   local asks = record.kind == "claude" or M.is_running(record)
   local mine = record.kind == "group" and record.made_by == "you"
-  table.insert(keys, { "x", mine and "delete the group (its tabs stay)" or asks and "close (asks first)" or "close" })
+  if not heading then
+    table.insert(keys, { "x", mine and "delete the group (its tabs stay)" or asks and "close (asks first)" or "close" })
+  end
   table.insert(keys, { "d", record.mark == "done" and "not done" or "mark done" })
   table.insert(keys, { "t", "put a label on it" })
   if record.kind == "claude" then
@@ -1226,7 +1252,8 @@ end
 -- a command running, asks first.
 function M.close_with_check(buf)
   local record = require("floatterm").record(buf)
-  if not record then
+  -- The Asks heading goes on its own once its last Ask closes.
+  if not record or is_asks_heading(record) then
     return
   end
   local floatterm = require "floatterm"
@@ -1265,7 +1292,8 @@ end
 function M.rename_tab(buf)
   local floatterm = require "floatterm"
   local record = floatterm.record(buf)
-  if not record then
+  -- The Asks heading's name is its count, so a new one would never show.
+  if not record or is_asks_heading(record) then
     return
   end
   vim.ui.input({ prompt = "Tab name: ", default = floatterm.name(record) }, function(input)
@@ -1321,7 +1349,7 @@ function M.map_bar_keys(buf)
   -- doesn't wait for a second key, so gg isn't the top here (k or 1 is).
   map("g", function()
     local record = selected_record()
-    if record then
+    if record and not (is_asks_heading(record) or require("floatterm.asks").is_ask(record)) then
       require("floatterm.groups").pick_parent(record.buf)
     end
   end, "tab bar put this tab under another")

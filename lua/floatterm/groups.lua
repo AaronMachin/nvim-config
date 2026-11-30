@@ -289,18 +289,29 @@ local function pick_from_list(buf, record, choices)
   end)
 end
 
+-- Whether `record` is the Asks heading or an Ask (lua/floatterm/asks), which stay where
+-- they are: Asks under the heading, the heading first in the bar.
+local function in_asks(record)
+  return record.uid == "asks" or record.ask == true
+end
+
 -- `g` in the tab bar and <leader>tp: numbers the tabs `buf` can go under in the tab
--- bar and asks for one (0 for none). Without the bar, a list instead.
+-- bar and asks for one (0 for none). Without the bar, a list instead. Neither the Asks
+-- heading nor an Ask can be moved, or have anything put under it.
 function M.pick_parent(buf)
   local floatterm = ft()
   local record = floatterm.record(buf)
   if not record then
     return
   end
+  if in_asks(record) then
+    vim.notify("floatterm: Asks stay under Asks", vim.log.levels.INFO)
+    return
+  end
   local choices, numbers = {}, {}
   for _, row in ipairs(M.rows()) do
     local other = row.record
-    if other ~= record and not M.is_under(other, record) then
+    if other ~= record and not M.is_under(other, record) and not in_asks(other) then
       table.insert(choices, other)
       numbers[other] = #choices
     end

@@ -31,6 +31,8 @@ local function for_target(target, list)
   local is_group = target.kind == "group"
   local mine = is_group and target.made_by == "you"
   local is_tab = not is_group
+  -- An Ask stays under Asks, so it isn't put under anything else.
+  local movable = (is_tab or mine) and not asks.is_ask(target)
 
   if is_tab then
     table.insert(
@@ -48,7 +50,7 @@ local function for_target(target, list)
       end)
     )
   end
-  if is_tab or mine then
+  if movable then
     table.insert(
       list,
       action(
@@ -61,7 +63,7 @@ local function for_target(target, list)
       )
     )
   end
-  if is_tab then
+  if is_tab and movable then
     table.insert(
       list,
       action("New group", { "group", "folder", "heading", "make" }, "g", function()
