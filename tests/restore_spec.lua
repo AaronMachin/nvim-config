@@ -625,12 +625,12 @@ describe("restore", function()
     })
     H.child(
       project,
-      [[
+      ([[
       local r = require "floatterm.restore"
       r.setup()
       r.restore()
-      vim.wait(300, function() return false end, 20)
-    ]],
+      vim.wait(5000, function() return (vim.uv.fs_stat(%q) or { size = 0 }).size > 0 end, 20)
+    ]]):format(claude_log),
       { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
     )
     local args = H.read(claude_log)
@@ -659,19 +659,20 @@ describe("restore", function()
         { uid = "z2", cwd = project, label = "yak-shell" },
       },
     })
+    -- Waits for the fake claude to have started, as a busy machine can take a while.
     local out = H.child(
       project,
-      [[
+      ([[
       local r = require "floatterm.restore"
       r.setup()
       r.restore()
-      vim.wait(300, function() return false end, 20)
+      vim.wait(5000, function() return (vim.uv.fs_stat(%q) or { size = 0 }).size > 0 end, 20)
       local uids = {}
       for _, t in ipairs(require("floatterm").tabs()) do
         table.insert(uids, t.uid)
       end
       io.stdout:write(vim.json.encode(uids))
-    ]],
+    ]]):format(claude_log),
       { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
     )
     local args = H.read(claude_log)

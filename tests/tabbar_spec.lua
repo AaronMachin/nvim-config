@@ -700,6 +700,8 @@ describe("tab bar", function()
 
     before_each(function()
       asks_mod = require "floatterm.asks"
+      -- An Ask starts `claude`; a fake one, so the guard never sees it.
+      H.script(H.fake_bin(), "claude", "exec sleep 300")
     end)
 
     it("heads the Asks with a count", function()
