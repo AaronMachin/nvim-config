@@ -40,6 +40,11 @@ local function projects_dir()
   return vim.fn.expand "~" .. "/.claude/projects"
 end
 
+-- Where the decisions mod keeps every decision, a folder per repo.
+local function decisions_dir()
+  return require("floatterm.decisions").root
+end
+
 -- The Asks heading, or nil when there are no Asks.
 function M.group()
   for _, record in ipairs(ft().tabs()) do
@@ -139,6 +144,9 @@ function M.prompt_for(question, from_record)
     "Sessions that aren't open any more are the .jsonl transcripts under "
       .. projects_dir()
       .. "/, one folder per project folder.",
+    "Decisions A has made or been asked for are under "
+      .. decisions_dir()
+      .. '/<repo>/d<n>.json, one JSON file each, with its title, group, scenario, options, answer (the option chosen, and any text A gave) and the session it came from (`session`, the id of a transcript above). When A asks something vague like "I made a decision about the size budget, what was it?", search them (rg over that folder) before anything else, and say which session it came from.',
     "Read transcripts, and use gh and git to check pull requests and branches, but change nothing: no edits, commits, pushes, comments or merges.",
     ("When A asks to go to a tab, run `%s/bin/floatterm-goto <uid>` with the tab's uid from the list above. Use the uid, not the number: numbers change as tabs come and go."):format(
       REPO
@@ -153,8 +161,16 @@ function M.start(question, from_record)
   local floatterm = ft()
   local cwd = from_record and from_record.cwd or vim.uv.cwd()
   -- "--" ends the options, so a question starting with "-" isn't read as one.
-  local argv =
-    { "claude", "--append-system-prompt", M.prompt_for(question, from_record), "--add-dir", projects_dir(), "--" }
+  local argv = {
+    "claude",
+    "--append-system-prompt",
+    M.prompt_for(question, from_record),
+    "--add-dir",
+    projects_dir(),
+    "--add-dir",
+    decisions_dir(),
+    "--",
+  }
   table.insert(argv, question)
   local buf = require("agent").open(cwd, {
     argv = argv,

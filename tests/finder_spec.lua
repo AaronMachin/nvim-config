@@ -1,6 +1,7 @@
 -- lua/floatterm/finder: the palette on Ctrl+Opt+p. Open tabs (by number, A number, names,
 -- folders and summary, or what was said in them), closed sessions, actions on the tab
--- you were in, and a button that asks Claude in an Ask of its own.
+-- you were in, decisions, the filters that show and hide each, and a button that asks
+-- Claude in an Ask of its own.
 
 local H = require "test_helpers"
 local api = vim.api
@@ -84,6 +85,51 @@ local function press(keys)
   api.nvim_feedkeys(api.nvim_replace_termcodes(keys, true, false, true), "tx", false)
 end
 
+-- A decision file under decisions.root, as the decisions mod writes one.
+local function decision_file(repo, fields)
+  H.write(require("floatterm.decisions").root .. "/" .. repo .. "/" .. fields.id .. ".json", vim.json.encode(fields))
+end
+
+-- d306, answered with its second option, from session `session`.
+local function size_decision(session)
+  decision_file("app-1", {
+    id = "d306",
+    number = 306,
+    title = "Size budget for the bundle",
+    group = "Bundle size",
+    kind = "choice",
+    scenario = "The console's bundle is 240 KB and the budget says 200 KB.",
+    options = { { id = 1, label = "Keep 200 KB" }, { id = 2, label = "Raise it to 300 KB" } },
+    answer = { option = 2 },
+    session = session,
+    state = "sent",
+    section = "needs-you",
+    updatedAt = "2026-11-20T10:00:00.000Z",
+  })
+end
+
+local function picker_now()
+  return require("telescope.actions.state").get_current_picker(api.nvim_get_current_buf())
+end
+
+-- The rows the open palette is showing.
+local function shown()
+  local out = {}
+  for entry in picker_now().manager:iter() do
+    table.insert(out, entry.value)
+  end
+  return out
+end
+
+local function has_kind(rows, kind)
+  for _, row in ipairs(rows) do
+    if row.kind == kind then
+      return true
+    end
+  end
+  return false
+end
+
 describe("palette", function()
   before_each(function()
     H.isolate()
@@ -92,6 +138,11 @@ describe("palette", function()
     sessions = require "floatterm.sessions"
     H.isolate()
     sessions.root = H.tmpdir "projects"
+    local decisions = require "floatterm.decisions"
+    H.stub(decisions, "root", H.tmpdir "decisions")
+    H.stub(decisions, "CHECK_MS", 0)
+    decisions.reset()
+    H.stub(require "floatterm.asks", "history_path", H.tmpdir "asks" .. "/asks.json")
   end)
 
   after_each(function()
@@ -342,6 +393,149 @@ describe("palette", function()
     H.wait(2000, function()
       return H.notified(messages, "folder .- is gone") ~= nil
     end, "nothing said the folder is gone")
+  end)
+
+  it("opens with tabs and sessions on and decisions off, and shows each filter's key", function()
+    size_decision "s1"
+    H.sleep_tab { label = "one" }
+    finder.filters.decisions = true
+    open_palette()
+    assert.same({ tabs = true, sessions = true, decisions = false }, finder.filters)
+    local title = picker_now().results_title
+    for _, chip in ipairs { "[x] Tabs · Alt+t", "[x] Sessions · Alt+s", "[ ] Decisions · Alt+d" } do
+      assert.truthy(title:find(chip, 1, true), title)
+    end
+    H.flush(100)
+    assert.truthy(has_kind(shown(), "tab"))
+    assert.falsy(has_kind(shown(), "decision"))
+    press "<Esc><Esc>"
+  end)
+
+  it("turns a filter on and off with its Alt key without losing what you typed", function()
+    size_decision "s1"
+    H.sleep_tab { label = "size budget" }
+    closed_session("gone", { title = "Size of the bundle", cwd = H.tmpdir "work" })
+    open_palette()
+    -- Alt+d mid-word, in insert mode, then carrying on typing. (feedkeys with "x" ends
+    -- insert mode once the keys are done, so the presses after this are in normal mode.)
+    for _, lhs in ipairs { "<M-t>", "<M-s>", "<M-d>" } do
+      for _, mode in ipairs { "i", "n" } do
+        assert.truthy(vim.fn.maparg(lhs, mode, false, true).buffer == 1, lhs .. " in mode " .. mode)
+      end
+    end
+    press "siz<M-d>e"
+    H.flush(100)
+    H.wait(2000, function()
+      return has_kind(shown(), "decision")
+    end, "no decision row after Alt+d")
+    local row = vim.tbl_filter(function(r)
+      return r.kind == "decision"
+    end, shown())[1]
+    assert.equals("d306", row.decision.id)
+    assert.equals("size", picker_now():_get_prompt())
+    assert.truthy(picker_now().results_title:find("[x] Decisions · Alt+d", 1, true))
+    -- and the title drawn on screen, in the list's border, follows.
+    local border = api.nvim_buf_get_lines(picker_now().layout.results.border.bufnr, 0, 1, false)[1]
+    assert.truthy(border:find("[x] Decisions · Alt+d", 1, true), border)
+
+    assert.truthy(has_kind(shown(), "tab"))
+    press "<M-t>"
+    H.wait(2000, function()
+      return not has_kind(shown(), "tab")
+    end, "tabs still shown after Alt+t")
+    assert.falsy(has_kind(shown(), "action"))
+    assert.truthy(has_kind(shown(), "session"))
+    assert.truthy(picker_now().results_title:find("[ ] Tabs · Alt+t", 1, true))
+
+    press "<M-s>"
+    H.wait(2000, function()
+      return not has_kind(shown(), "session")
+    end, "closed sessions still shown after Alt+s")
+    assert.truthy(has_kind(shown(), "button"))
+    assert.truthy(has_kind(shown(), "decision"))
+    assert.equals("size", picker_now():_get_prompt())
+    press "<Esc><Esc>"
+  end)
+
+  it("shows a decision in the preview, with its answer ticked", function()
+    size_decision "s1"
+    local buf = H.sleep_tab { label = "work" }
+    ft.update(buf, { kind = "claude", session_id = "s1" })
+    open_palette()
+    press "d306<M-d>"
+    local text
+    H.wait(2000, function()
+      local selected = require("telescope.actions.state").get_selected_entry()
+      local previewer = picker_now().previewer
+      if not (selected and selected.value.kind == "decision" and previewer and previewer.state) then
+        return false
+      end
+      local bufnr = previewer.state.bufnr
+      text = bufnr and api.nvim_buf_is_valid(bufnr) and table.concat(api.nvim_buf_get_lines(bufnr, 0, -1, false), "\n")
+        or ""
+      return text:find("240 KB", 1, true) ~= nil
+    end, "the preview didn't show d306")
+    assert.truthy(text:find("Size budget for the bundle", 1, true), text)
+    assert.truthy(text:find("Keep 200 KB", 1, true), text)
+    assert.truthy(text:find("✓ 2. Raise it to 300 KB", 1, true), text)
+    assert.falsy(text:find("✓ 1.", 1, true), text)
+    assert.truthy(text:find("tab 1", 1, true), text)
+    press "<Esc><Esc>"
+  end)
+
+  it("goes to the tab a decision's session is in, or reopens it", function()
+    local messages = H.capture_notify()
+    size_decision "s1"
+    local function d306()
+      return vim.tbl_filter(function(r)
+        return r.decision.id == "d306"
+      end, finder.decision_rows())[1]
+    end
+
+    H.sleep_tab { label = "first" }
+    local buf = H.sleep_tab { label = "work" }
+    ft.update(buf, { kind = "claude", session_id = "s1" })
+    ft.focus_buf(ft.tabs()[1].buf)
+    d306().run ""
+    assert.equals(buf, ft.current_buf())
+
+    H.close_all_tabs()
+    closed_session("s1", { title = "Bundle work", cwd = H.tmpdir "work" })
+    local reopened
+    H.stub(sessions, "reopen", function(entry)
+      reopened = entry
+      return 1
+    end)
+    d306().run ""
+    assert.equals("s1", reopened and reopened.id)
+
+    os.remove(sessions.root .. "/-project/s1.jsonl")
+    reopened = nil
+    d306().run ""
+    assert.is_nil(reopened)
+    assert.is_not_nil(H.notified(messages, "session for d306 isn't open or saved"))
+  end)
+
+  it("says which tab a decision's session is in on its row", function()
+    size_decision "s1"
+    decision_file(
+      "app-1",
+      { id = "d7", title = "Waiting one", state = "open", session = "s2", updatedAt = "2026-11-01" }
+    )
+    H.sleep_tab { label = "first" }
+    local buf = H.sleep_tab { label = "work" }
+    ft.update(buf, { kind = "claude", session_id = "s1" })
+    local texts = {}
+    for _, row in ipairs(finder.decision_rows()) do
+      texts[row.decision.id] = row.text
+    end
+    assert.equals("✓ d306 Size budget for the bundle · tab 2", texts.d306)
+    assert.equals("● d7 Waiting one · closed", texts.d7)
+    local rows = finder.decision_rows()
+    assert.equals("d7", rows[1].decision.id, "waiting ones first")
+    assert.truthy(finder.score(rows[2], "d306", nil))
+    assert.truthy(finder.score(rows[2], "bundle size 240", nil), "title, group and scenario")
+    assert.is_nil(finder.score(rows[2], "keep", nil), "not its options")
   end)
 
   it("opens on Ctrl+Opt+p from a terminal tab and from normal mode, and Ctrl+Shift+t no longer does", function()

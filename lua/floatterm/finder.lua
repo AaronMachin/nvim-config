@@ -7,16 +7,26 @@
 --     tab bar when you opened it from there ("Action: Close tab    x"), with its direct
 --     key, so the palette also teaches the keys. The title names that tab ("actions
 --     apply to Steward 13", or "no tab" with the float hidden)
+--   - with the Decisions filter on, every decision from the decisions mod
+--     ("● d178 Sandbox client: its tokens act as root · tab 16", ● waiting, ✓ answered),
+--     with the whole decision in the preview beside the list. Enter goes to the tab its
+--     session is in, or reopens that session
 --   - always last, a button: "✳ Ask Claude: “what you typed” (Ctrl+s)" starts an Ask
+--
+-- Three filters, shown with their keys in the list's title, turn rows on and off while
+-- you type: Tabs (Alt+t: open tabs, Asks and actions), Sessions (Alt+s: closed sessions
+-- and closed Asks) and Decisions (Alt+d). Tabs and Sessions are on each time it opens,
+-- Decisions off, since there are over a thousand of them.
 --
 -- What you type is matched, best first, against:
 --   1. the tab's number or A number, when you type only that (23 or a2 puts it first)
 --   2. every word you typed: tabs' names, labels, folders and Claude's summary title,
 --      summary and tags; closed sessions' titles and folders; actions' names and the
---      other words they're known by ("kill" finds Close tab)
+--      other words they're known by ("kill" finds Close tab); decisions' ids, titles,
+--      groups and scenarios
 --   3. what was said: a moment after you stop typing, ripgrep searches the transcripts
 --      of open Claude tabs and closed sessions for your exact words, and the line it
---      matched shows on the row
+--      matched shows on the row (decisions aren't searched this way)
 -- With nothing typed: open tabs in bar order, then actions, then closed sessions, newest
 -- first. While the palette is open, the tab bar shows each tab's number.
 
@@ -31,13 +41,25 @@ local MIN_SEARCH = 3
 local SNIPPET = 50
 
 -- Where each kind of row sorts with nothing typed, and within each tier of matching.
-local KIND_BASE = { tab = 0, action = 10000, session = 20000 }
+local KIND_BASE = { tab = 0, action = 10000, session = 20000, decision = 30000 }
 local TIER = { empty = 100000, number = 200000, prefix = 300000, words = 400000, hit = 500000 }
 local BUTTON_SCORE = 1e9
 
 local function ft()
   return require "floatterm"
 end
+
+-- Which rows show when the palette opens, by filter. Reset on every open.
+M.FILTER_DEFAULTS = { tabs = true, sessions = true, decisions = false }
+M.filters = vim.deepcopy(M.FILTER_DEFAULTS)
+
+-- Each filter's name and key, in the order the title shows them, and the row kinds it
+-- covers. The button is always shown.
+local FILTERS = {
+  { name = "tabs", title = "Tabs", key = "Alt+t", lhs = "<M-t>", kinds = { tab = true, action = true } },
+  { name = "sessions", title = "Sessions", key = "Alt+s", lhs = "<M-s>", kinds = { session = true } },
+  { name = "decisions", title = "Decisions", key = "Alt+d", lhs = "<M-d>", kinds = { decision = true } },
+}
 
 local function one_line(s)
   return vim.trim((type(s) == "string" and s or ""):gsub("%s+", " "))
@@ -148,6 +170,133 @@ local function action_row(action, index)
       action.run()
     end,
   }
+end
+
+-- Where a decision's session is: { record, label } for an open tab, or nil.
+local function tab_for_session(session_id, labels)
+  if type(session_id) ~= "string" then
+    return nil
+  end
+  for _, record in ipairs(ft().tabs()) do
+    if record.session_id == session_id and labels[record] then
+      return { record = record, label = labels[record] }
+    end
+  end
+  return nil
+end
+
+-- Goes to the tab decision `d`'s session is in, or reopens that session from the closed
+-- ones, or says it can't.
+local function go_to_decision(d)
+  local open = tab_for_session(d.session, require("floatterm.numbers").all())
+  if open then
+    ft().focus_buf(open.record.buf)
+    return
+  end
+  local sessions = require "floatterm.sessions"
+  if d.session then
+    for _, entry in ipairs(sessions.list()) do
+      if entry.id == d.session then
+        local _, err = sessions.reopen(entry)
+        if err then
+          vim.notify("floatterm: " .. err, vim.log.levels.WARN)
+        end
+        return
+      end
+    end
+  end
+  vim.notify("floatterm: the session for " .. d.id .. " isn't open or saved", vim.log.levels.WARN)
+end
+
+-- A decision's row: "● d178 title · tab 16", ● waiting, ✓ answered, ○ neither (parked,
+-- or Claude's call), and "closed" when its session isn't in a tab.
+local function decision_row(d, index, labels)
+  local open = tab_for_session(d.session, labels)
+  local mark = d.waiting and "●" or d.answer and "✓" or "○"
+  return {
+    kind = "decision",
+    text = mark .. " " .. d.id .. " " .. one_line(d.title) .. " · " .. (open and ("tab " .. open.label) or "closed"),
+    index = index,
+    key = "decision:" .. d.repo .. "/" .. d.id,
+    decision = d,
+    words = table.concat({ d.id, d.title, d.group, d.scenario }, " "):lower(),
+    run = function()
+      go_to_decision(d)
+    end,
+  }
+end
+
+-- A row per decision (lua/floatterm/decisions), waiting ones first, newest first.
+function M.decision_rows()
+  local labels = require("floatterm.numbers").all()
+  local rows = {}
+  for i, d in ipairs(require("floatterm.decisions").list()) do
+    table.insert(rows, decision_row(d, i, labels))
+  end
+  return rows
+end
+
+-- The preview of a decision row: title, group, state, the session it came from, its
+-- scenario, and its options with the chosen one ticked. Nothing for other rows.
+-- `closed` is { [session id] = closed session entry }, to name a closed session.
+function M.preview_lines(row, closed)
+  if not (row and row.kind == "decision") then
+    return {}
+  end
+  local d = row.decision
+  local lines = { d.id .. " · " .. one_line(d.title) }
+  local about = {}
+  for _, part in ipairs { d.group, d.state, d.section } do
+    if type(part) == "string" and part ~= "" then
+      table.insert(about, part)
+    end
+  end
+  table.insert(lines, table.concat(about, " · "))
+  local open = tab_for_session(d.session, require("floatterm.numbers").all())
+  local entry = d.session and closed and closed[d.session]
+  if open then
+    table.insert(lines, "Session: tab " .. open.label .. " (" .. one_line(ft().name(open.record)) .. ")")
+  elseif entry then
+    table.insert(lines, "Session: closed, " .. one_line(entry.title))
+  elseif d.session then
+    table.insert(lines, "Session: " .. d.session .. ", not open or saved")
+  else
+    table.insert(lines, "Session: none recorded")
+  end
+  table.insert(lines, "")
+  vim.list_extend(lines, vim.split(d.scenario or "", "\n", { plain = true }))
+  table.insert(lines, "")
+  table.insert(lines, "Options:")
+  local chosen = d.answer and d.answer.option
+  for i, option in ipairs(d.options or {}) do
+    local number = type(option) == "table" and option.id or i
+    local label = type(option) == "table" and one_line(option.label) or one_line(option)
+    table.insert(lines, (number == chosen and "  ✓ " or "    ") .. number .. ". " .. label)
+  end
+  if d.answer and type(d.answer.text) == "string" and d.answer.text ~= "" then
+    table.insert(lines, "")
+    vim.list_extend(lines, vim.split("Answer: " .. d.answer.text, "\n", { plain = true }))
+  end
+  return lines
+end
+
+-- The list's title: each filter as a chip with its key, "[x]" on and "[ ]" off.
+function M.filter_title(filters)
+  local chips = {}
+  for _, filter in ipairs(FILTERS) do
+    table.insert(chips, (filters[filter.name] and "[x] " or "[ ] ") .. filter.title .. " · " .. filter.key)
+  end
+  return table.concat(chips, "   ")
+end
+
+-- Whether `row` shows with `filters`.
+local function shows(row, filters)
+  for _, filter in ipairs(FILTERS) do
+    if filter.kinds[row.kind] then
+      return filters[filter.name] == true
+    end
+  end
+  return true
 end
 
 -- Every row for the palette opened on `target` (a tab's record, or nil): open tabs in
@@ -329,16 +478,22 @@ function M.open()
   local sorters = require "telescope.sorters"
   local actions = require "telescope.actions"
   local action_state = require "telescope.actions.state"
+  local previewers = require "telescope.previewers"
 
   local target = current_target()
   local rows = M.entries(target)
-  local state = { rows = rows, target = target, hits = {}, hits_for = nil }
+  local state = { rows = rows, target = target, hits = {}, hits_for = nil, decision_rows = nil }
   session = state
+  M.filters = vim.deepcopy(M.FILTER_DEFAULTS)
 
   local paths = {}
+  local closed = {}
   for _, row in ipairs(rows) do
     if row.transcript then
       paths[row.key] = row.transcript
+    end
+    if row.session then
+      closed[row.session.id] = row.session
     end
   end
 
@@ -364,9 +519,26 @@ function M.open()
     return row.text
   end
 
+  -- The rows the filters let through; the decisions are read the first time they're on.
+  local function visible()
+    if M.filters.decisions and not state.decision_rows then
+      state.decision_rows = M.decision_rows()
+    end
+    local out = {}
+    for _, row in ipairs(rows) do
+      if row.kind == "button" and M.filters.decisions then
+        vim.list_extend(out, state.decision_rows)
+      end
+      if shows(row, M.filters) then
+        table.insert(out, row)
+      end
+    end
+    return out
+  end
+
   local function make_finder()
     return finders.new_table {
-      results = rows,
+      results = visible(),
       entry_maker = function(row)
         return { value = row, ordinal = row.words, display = display }
       end,
@@ -424,14 +596,39 @@ function M.open()
     end
   end
 
+  -- Turns the filter `filter` on or off, keeping what was typed, and redraws the chips.
+  local function toggle(filter)
+    M.filters[filter.name] = not M.filters[filter.name]
+    picker.results_title = M.filter_title(M.filters)
+    pcall(function()
+      picker.layout.results.border:change_title(picker.results_title)
+    end)
+    refresh()
+  end
+
+  -- The whole decision beside the list while a decision row is selected; empty otherwise.
+  local previewer = previewers.new_buffer_previewer {
+    title = "Decision",
+    define_preview = function(self, item)
+      api.nvim_buf_set_lines(self.state.bufnr, 0, -1, false, M.preview_lines(item.value, closed))
+      pcall(function()
+        vim.wo[self.state.winid].wrap = true
+        vim.wo[self.state.winid].linebreak = true
+      end)
+    end,
+  }
+
   local target_name = target and one_line(ft().name(target)) or "no tab"
   picker = pickers.new({}, {
     prompt_title = "Go to tab · actions apply to " .. target_name,
-    results_title = "Tabs, actions and closed sessions",
+    results_title = M.filter_title(M.filters),
     finder = make_finder(),
     sorter = sorter,
+    previewer = previewer,
     sorting_strategy = "ascending",
-    layout_config = { prompt_position = "top" },
+    -- The list gets most of the width, so the filter chips in its title fit.
+    layout_strategy = "horizontal",
+    layout_config = { prompt_position = "top", preview_width = 0.4 },
     attach_mappings = function(prompt_bufnr, map)
       actions.select_default:replace(function()
         local selected = action_state.get_selected_entry()
@@ -440,6 +637,12 @@ function M.open()
       map({ "i", "n" }, "<C-s>", function()
         choose(prompt_bufnr, rows[#rows])
       end)
+      -- Telescope's own Alt keys don't include these; mapping them here wins anyway.
+      for _, filter in ipairs(FILTERS) do
+        map({ "i", "n" }, filter.lhs, function()
+          toggle(filter)
+        end)
+      end
       api.nvim_create_autocmd("TextChangedI", {
         buffer = prompt_bufnr,
         callback = function()

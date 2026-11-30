@@ -1,5 +1,5 @@
--- lua/floatterm/decisions: decisions waiting for you per Claude tab, from the
--- decisions mod's files.
+-- lua/floatterm/decisions: decisions waiting for you per Claude tab, and every decision
+-- for the palette, from the decisions mod's files.
 
 local H = require "test_helpers"
 
@@ -56,5 +56,115 @@ describe("decisions waiting", function()
     H.stub(decisions, "root", root .. "/missing")
     decisions.reset()
     assert.equals(0, decisions.count(tab))
+  end)
+  it("lists every decision, waiting ones first, newest first, leaving out replay folders", function()
+    decision(
+      "app-1",
+      "d1",
+      {
+        id = "d1",
+        number = 1,
+        title = "Old open",
+        state = "open",
+        section = "needs-you",
+        session = "s1",
+        updatedAt = "2026-11-01T10:00:00.000Z",
+      }
+    )
+    decision(
+      "app-1",
+      "d2",
+      {
+        id = "d2",
+        number = 2,
+        title = "Answered",
+        state = "sent",
+        section = "needs-you",
+        answer = { option = 1 },
+        updatedAt = "2026-11-20T10:00:00.000Z",
+      }
+    )
+    decision(
+      "app-1",
+      "d3",
+      {
+        id = "d3",
+        number = 3,
+        title = "Parked",
+        state = "parked",
+        section = "needs-you",
+        updatedAt = "2026-11-10T10:00:00.000Z",
+      }
+    )
+    decision(
+      "other-2",
+      "d1",
+      {
+        id = "d1",
+        number = 1,
+        title = "New live",
+        state = "live",
+        section = "needs-you",
+        updatedAt = "2026-11-15T10:00:00.000Z",
+      }
+    )
+    decision(
+      "other-2",
+      "d4",
+      {
+        id = "d4",
+        number = 4,
+        title = "Claude's call",
+        state = "open",
+        section = "claudes-call",
+        updatedAt = "2026-11-25T10:00:00.000Z",
+      }
+    )
+    decision(
+      "replay-abc",
+      "d1",
+      {
+        id = "d1",
+        title = "From a replay",
+        state = "open",
+        section = "needs-you",
+        updatedAt = "2026-11-30T10:00:00.000Z",
+      }
+    )
+    H.write(root .. "/app-1/d9.json", "not json")
+    local list = decisions.list()
+    assert.same(
+      { "New live", "Old open", "Claude's call", "Answered", "Parked" },
+      vim.tbl_map(function(d)
+        return d.title
+      end, list)
+    )
+    assert.is_true(list[1].waiting)
+    assert.equals("other-2", list[1].repo)
+    assert.equals("2026-11-15T10:00:00.000Z", list[1].updated_at)
+    assert.equals("s1", list[2].session)
+    assert.same({ option = 1 }, list[4].answer)
+    assert.is_false(list[4].waiting)
+  end)
+
+  it("reads a decision again only when its file changes", function()
+    decision("app-1", "d1", { id = "d1", title = "First", state = "open", updatedAt = "2026-11-01T10:00:00.000Z" })
+    assert.equals("First", decisions.list()[1].title)
+    local reads = 0
+    local real_open = io.open
+    io.open = function(...)
+      reads = reads + 1
+      return real_open(...)
+    end
+    local ok, err = pcall(decisions.list)
+    io.open = real_open
+    assert(ok, err)
+    assert.equals(0, reads)
+    decision(
+      "app-1",
+      "d1",
+      { id = "d1", title = "Renamed since", state = "open", updatedAt = "2026-11-02T10:00:00.000Z" }
+    )
+    assert.equals("Renamed since", decisions.list()[1].title)
   end)
 end)

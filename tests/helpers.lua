@@ -197,10 +197,11 @@ function H.close_all_tabs()
   H.flush(30)
 end
 
--- Every window but the first normal one closed.
+-- Every window but the first normal one closed. Closing one can close others with it
+-- (Telescope's preview goes with its prompt), so each is checked before it's closed.
 function H.close_floats()
   for _, win in ipairs(api.nvim_list_wins()) do
-    if api.nvim_win_get_config(win).relative ~= "" then
+    if api.nvim_win_is_valid(win) and api.nvim_win_get_config(win).relative ~= "" then
       pcall(api.nvim_win_close, win, true)
     end
   end

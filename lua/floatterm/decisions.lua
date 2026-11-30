@@ -1,5 +1,5 @@
--- How many decisions are waiting for you on each Claude tab, from the decisions mod
--- (if it's installed). The mod keeps each decision as a file,
+-- How many decisions are waiting for you on each Claude tab, and every decision for the
+-- palette's Decisions filter, from the decisions mod (if it's installed). The mod keeps each decision as a file,
 -- ~/.claude/decisions/<repo>/d<n>.json, with the Claude session it belongs to
 -- (`session`) and its state. One is waiting for you while its state is "open" or
 -- "live" and it's in the "needs you" section, as the mod itself counts them. A tab's
@@ -15,7 +15,10 @@ local M = {}
 M.root = vim.g.floatterm_decisions_dir or vim.fn.expand "~/.claude/decisions"
 M.CHECK_MS = 2000
 
--- By file path: { key (its size and time), session, waiting }.
+-- Test runs that replay a session keep their decisions in folders like replay-abc.
+local REPLAY = "replay"
+
+-- By file path: { key (its size and time), session, waiting, decision (for list) }.
 local files = {}
 -- By session id: how many are waiting.
 local counts = {}
@@ -65,8 +68,10 @@ function M.refresh()
               local decision = read(path)
               files[path] = {
                 key = key,
+                repo = store,
                 session = decision and decision.session,
                 waiting = decision ~= nil and waiting(decision),
+                decision = decision,
               }
             end
           end
@@ -96,6 +101,50 @@ function M.count(record)
     M.refresh()
   end
   return counts[record.session_id] or 0
+end
+
+local function text(value)
+  return type(value) == "string" and value or nil
+end
+
+-- Every decision outside replay folders, for the palette: waiting ones first, then the
+-- rest, newest `updatedAt` first in each. Each is { id, number, title, group, state,
+-- section, scenario, options, answer, session, repo, updated_at, waiting }. Like the
+-- counts, a file is read again only when its size or time changes.
+function M.list()
+  M.refresh()
+  local out = {}
+  for path, file in pairs(files) do
+    local d = file.decision
+    if d and not file.repo:find(REPLAY, 1, true) then
+      table.insert(out, {
+        id = text(d.id) or vim.fn.fnamemodify(path, ":t:r"),
+        number = d.number,
+        title = text(d.title) or "",
+        group = text(d.group) or "",
+        state = text(d.state),
+        section = text(d.section),
+        scenario = text(d.scenario) or "",
+        options = type(d.options) == "table" and d.options or {},
+        answer = type(d.answer) == "table" and d.answer or nil,
+        session = text(d.session),
+        repo = file.repo,
+        updated_at = text(d.updatedAt) or "",
+        waiting = file.waiting,
+      })
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.waiting ~= b.waiting then
+      return a.waiting
+    end
+    if a.updated_at ~= b.updated_at then
+      -- ISO times, so the later one sorts after as text.
+      return a.updated_at > b.updated_at
+    end
+    return a.repo .. a.id < b.repo .. b.id
+  end)
+  return out
 end
 
 -- Forgets what was read. For tests.
