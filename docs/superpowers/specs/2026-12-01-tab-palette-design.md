@@ -57,6 +57,15 @@ Matching, in order:
 
 With nothing typed: open tabs in bar order, then actions, then closed sessions most recent first.
 
+### Filters (d423 to d425)
+
+Three filters at the top of the palette, shown as chips with their keys: `Tabs · Alt+t`, `Sessions · Alt+s`, `Decisions · Alt+d`. Each key turns its filter on or off while you type, without losing what you've typed (Opt on a Mac, Alt on Linux). Tabs and Sessions are on each time the palette opens; Decisions is off.
+
+- **Tabs** covers open tabs, Asks and the Action rows. **Sessions** covers closed sessions and closed Asks. The Ask Claude button is always there.
+- **Decisions** lists every decision file under `~/.claude/decisions/<repo>/d<n>.json` except test-replay folders (about 1,190 today): ones still waiting on you (state open or live, in the needs-you section) first, then the rest, newest first in each. A row reads `● d178 Sandbox client: its tokens act as root … · tab 16` (`●` waiting, `✓` answered), naming the tab its session is in, or `closed` when that session isn't open. Typing matches its id, title, group and scenario.
+- **Preview.** While a decision row is selected, the palette shows the whole decision beside the list: title, group, state, scenario, options with the chosen one ticked, and the session it came from.
+- **Enter** goes to the tab its session (`session` in the file) is in, or reopens that session from closed sessions if it isn't open, as Enter on a closed session does. A decision whose session can't be found says so.
+
 ### Actions
 
 Every action works on **the tab you were in when you opened the palette** (the "target"), named in the palette's title: "Go to tab · actions apply to Steward 13". Actions that don't apply to the target (Keep on a tab that isn't an Ask) aren't listed. Each row shows its direct key, so the palette also teaches the keys.

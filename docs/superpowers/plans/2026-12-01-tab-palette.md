@@ -202,3 +202,29 @@
 - [ ] **Step 3: Implement.** Row text: tab `"23  🐳 name  · ~/folder"`, Ask `"A2  🔎 question"`, closed session `"◇ title · closed 24 Nov  · ~/folder"` (closed Ask `"✳ title · asked 3 days ago"`), action `"Action: Close tab    x"`, button `"✳ Ask Claude: “<typed>” (Ctrl+s)"` always last. Scoring order from the design (numbers, then all words, then transcript hits); empty prompt orders tabs, actions, sessions. Ripgrep runs over open Claude tabs' transcripts and closed sessions' paths together. The target is the tab showing when the palette opens (`ft.current_buf()` when the float is open, else nil). README: replace the finder line with the palette.
 - [ ] **Step 4: Run** `make test` (the whole suite); expect PASS apart from known flaky `remote_spec` runs (see Global Constraints).
 - [ ] **Step 5: Commit** "Make Ctrl+Shift+t a palette of tabs, closed sessions, actions and Asks" and push.
+
+### Task 8: Filters and decisions in the palette
+
+Design: "Filters (d423 to d425)" in the spec.
+
+**Files:**
+- Modify: `lua/floatterm/decisions.lua` (list every decision, not just counts), `lua/floatterm/finder.lua` (filters, decision rows, preview), `README.md`, `tests/README.md`
+- Test: `tests/decisions_spec.lua`, `tests/finder_spec.lua`
+
+**Interfaces:**
+- Consumes: `decisions.root` (field, already there), `sessions.list()`, `sessions.reopen(entry)`, `numbers.label(record)`, `ft.tabs()` (a tab's `session_id`).
+- Produces:
+  - `decisions.list() -> { { id, number, title, group, state, section, scenario, options, answer, session, repo, updated_at, waiting } }`: every decision file outside folders whose name contains "replay", waiting ones first (`waiting` as the existing count uses it), then the rest, each group newest `updatedAt` first. Reads each file once and again only when its size or time changes, like the counts.
+  - `finder.filters` default `{ tabs = true, sessions = true, decisions = false }`, reset on every open.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `decisions_spec`: `it("lists every decision, waiting ones first, newest first, leaving out replay folders")` with fixture files in a temp `decisions.root` (two repos, one folder named `replay-abc`, states open/sent/live/parked, set `updatedAt`s).
+  - `finder_spec`: `it("opens with tabs and sessions on and decisions off, and shows each filter's key")`: the picker's title or chips line contains `Tabs · Alt+t`, `Sessions · Alt+s`, `Decisions · Alt+d`, with on/off visible; no decision rows.
+  - `it("turns a filter on and off with its Alt key without losing what you typed")`: type `size`, press `<M-d>`; a decision row for d306 appears and the prompt still reads `size`; `<M-t>` hides tab and action rows; `<M-s>` hides closed sessions; the Ask button stays.
+  - `it("shows a decision in the preview, with its answer ticked")`: select d306's row; the preview buffer contains its scenario, its options and `✓` on the chosen one, and its session.
+  - `it("goes to the tab a decision's session is in, or reopens it")`: decision with `session = "s1"` and a tab whose `session_id == "s1"` → Enter focuses that tab; with no such tab and a closed session `s1` in a fixture `sessions.root` → `sessions.reopen` is called with it (stub); with neither → notified "session for d<n> isn't open or saved".
+  - `it("says which tab a decision's session is in on its row")`: row text has `· tab 16` style (from `numbers.label`) or `· closed`.
+- [ ] **Step 2: Run** `make test FILE=tests/decisions_spec.lua` and `make test FILE=tests/finder_spec.lua`; expect the new tests to fail.
+- [ ] **Step 3: Implement.** Filter chips on the line under the title (Telescope `results_title` or prompt title, whichever shows reliably), keys `<M-t>`, `<M-s>`, `<M-d>` in insert and normal mode of the prompt, refreshing the finder with the prompt kept. Decision rows score by the same words rule as other rows over id, title, group and scenario, and by transcript ripgrep not at all. Preview via a Telescope previewer that shows nothing for non-decision rows. README: the filters, their keys, the decision rows and Enter.
+- [ ] **Step 4: Run** both specs, then `make test`; expect PASS apart from known flaky `remote_spec`.
+- [ ] **Step 5: Commit** "Filter the palette by tabs, sessions and decisions, with Alt+t, Alt+s and Alt+d" and push.

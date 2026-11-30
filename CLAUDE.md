@@ -27,6 +27,10 @@ Commit each piece of work and push straight away; this repo always pushes. Commi
 
 Adding information on its own is fine: an emoji, a colour, a label the small Claude picks. Moving, folding, sorting or renaming tabs on their own isn't, unless A has asked for that exact behaviour. Offer it as a key instead. Anything A sets by hand (a mark, a group) stays until A changes it.
 
+## Keys are shown where they're used
+
+Every keybinding has to be easy to discover: show it in the UI where it does something (a hint line, a popup, a chip, a title, a row's key column), not only in the README. A new key with nowhere on screen that names it isn't finished.
+
 ## Writing
 
 - Every feature gets a line in the README's section for it, saying what it does and which keys, in plain UK English, no em dashes.
