@@ -209,9 +209,16 @@ describe("floatterm remote", function()
     it("stays with Esc", function()
       local asking = H.sleep_tab { label = "asking" }
       local target = H.sleep_tab { label = "other" }
-      ft.focus_buf(asking)
+      ft.focus_buf(target)
       api.nvim_set_current_win(ft.window())
       local id = remote.offer_tab(ft.record(asking).id, ft.record(target).uid)
+      settle()
+      -- Waiting for you to go to the Ask, with 👉 on it in the bar until then.
+      assert.is_nil(popup_lines())
+      require("floatterm.tabbar").redraw()
+      assert.truthy(table.concat(require("floatterm.tabbar").lines(), "\n"):find("👉", 1, true))
+      ft.focus_buf(asking)
+      api.nvim_set_current_win(ft.window())
       settle()
       assert.truthy(popup_lines(), "no pop-up")
       press "<Esc>"

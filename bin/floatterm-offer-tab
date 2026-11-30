@@ -1,0 +1,55 @@
+#!/bin/bash
+# Offers a tab or a closed session from the floatterm tab this runs in (an Ask, see
+# lua/floatterm/asks.lua and lua/floatterm/remote.lua), instead of taking you there
+# behind your back. The tab gets 👉 in the bar and a pop-up shows when you're in it:
+# g  Go to tab <number> (<name>) for an open tab, o  Open as a tab for a closed
+# session, Esc  Stay here.
+#
+#   floatterm-offer-tab <uid|session-id>
+#
+# Waits up to 10 seconds for your choice and prints it: went, opened, stayed, or "still
+# waiting" if you haven't been to the tab yet.
+
+fail() {
+  echo "floatterm-offer-tab: $1" >&2
+  exit 1
+}
+
+[ $# -eq 1 ] && [ -n "$1" ] || fail "give one tab uid or session id: floatterm-offer-tab <uid|session-id>"
+
+if [ -z "$NVIM" ] || [ -z "$FLOATTERM_TAB_ID" ] || [ -n "${FLOATTERM_TAB_ID//[0-9]/}" ]; then
+  fail "not running in a floatterm tab, so it couldn't be offered: tell the user which tab or session instead"
+fi
+
+# One call to nvim, given up on after 3 seconds.
+ask() {
+  local out
+  out=$(mktemp "${TMPDIR:-/tmp}/floatterm-offer-tab.XXXXXX") || return 1
+  nvim --clean --headless --server "$NVIM" --remote-expr "$1" >"$out" 2>/dev/null &
+  local pid=$!
+  (sleep 3 && kill "$pid") 2>/dev/null &
+  local watchdog=$!
+  wait "$pid" 2>/dev/null
+  kill "$watchdog" 2>/dev/null
+  wait "$watchdog" 2>/dev/null
+  cat "$out"
+  rm -f "$out"
+}
+
+quoted=${1//\'/\'\'}
+id=$(ask "luaeval('(function(a) local ok, m = pcall(require, \"floatterm.remote\") if not ok or not m.offer_tab then return \"\" end local ok2, id = pcall(m.offer_tab, a[1], a[2]) return ok2 and id or \"\" end)(_A)', ['$FLOATTERM_TAB_ID', '$quoted'])")
+if [ -z "$id" ]; then
+  fail "no open tab or closed session called $1 (or an nvim started before this script existed needs restarting): tell the user which one instead"
+fi
+
+# 10 seconds by the clock: each check starts an nvim of its own, which takes a while.
+deadline=$((SECONDS + ${FLOATTERM_OFFER_WAIT:-10}))
+while [ "$SECONDS" -lt "$deadline" ]; do
+  result=$(ask "luaeval('require(\"floatterm.remote\").result(_A)', '$id')")
+  if [ -n "$result" ]; then
+    printf '%s\n' "$result"
+    exit 0
+  fi
+  sleep 0.5
+done
+echo "still waiting"

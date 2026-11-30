@@ -288,9 +288,10 @@ local function vertical_tab(record, row)
   if require("floatterm.notes").has_notes(record) then
     table.insert(second, { " ✎", nil })
   end
-  -- A file Claude offered is waiting (lua/floatterm/remote).
-  if #require("floatterm.remote").waiting(record) > 0 then
-    table.insert(second, { " 📄", nil })
+  -- A file or tab Claude offered is waiting (lua/floatterm/remote).
+  local offered = require("floatterm.remote").marker(record)
+  if offered then
+    table.insert(second, { " " .. offered, nil })
   end
   -- A kept Ask leads its name with its A number and 📌.
   local kept = record.ask_kept and require("floatterm.numbers").label(record)
@@ -437,8 +438,9 @@ local function horizontal_tab(record, level, cap, row)
     end
     table.insert(chunks, part)
   end
-  if #require("floatterm.remote").waiting(record) > 0 then
-    table.insert(chunks, 2, { " 📄", nil })
+  local offered = require("floatterm.remote").marker(record)
+  if offered then
+    table.insert(chunks, 2, { " " .. offered, nil })
   end
   local decided = record.kind == "claude" and require("floatterm.decisions").count(record) or 0
   if decided > 0 then

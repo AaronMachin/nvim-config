@@ -8,13 +8,14 @@ local api = vim.api
 local ft, asks, groups
 
 -- A fake `claude` that writes each argument it was given, NUL-separated, to a file.
+-- Written aside and moved in, so a test never reads it half written.
 local function fake_claude()
   local log = H.tmpdir "claude" .. "/argv"
   H.script(
     H.fake_bin(),
     "claude",
-    ([[for a in "$@"; do printf '%%s\0' "$a"; done >%q
-exec sleep 300]]):format(log)
+    ([[for a in "$@"; do printf '%%s\0' "$a"; done >%q.part && mv %q.part %q
+exec sleep 300]]):format(log, log, log)
   )
   return log
 end

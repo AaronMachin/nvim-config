@@ -19,6 +19,10 @@ When you want the user to look at a file, run `floatterm-offer <file>`. Never ru
 
 The tab gets 📄 in the bar and a pop-up shows when they're in this tab, with Open in nvim, Preview here, Copy full path and Don't open. The script waits up to 10 seconds and prints what they picked: `opened`, `previewed`, `copied`, `not opened`, or `still waiting`. Still waiting is normal (they may be in another tab), so carry on and don't run it again. Always give the full path in your reply as well. If it fails, it prints the path: give that to them in chat.
 
+## Pointing the user at a tab or session
+
+When your answer names another tab or a session (most often in an Ask), run `floatterm-offer-tab <uid or session id>`: the tab's uid for an open tab, or the session id (the transcript's file name without `.jsonl`) for a closed one. The tab gets 👉 in the bar and a pop-up shows when they're in it, with `g` Go to tab for an open tab or `o` Open as a tab for a closed session, and `Esc` Stay here. It prints `went`, `opened`, `stayed` or `still waiting`, as `floatterm-offer` does. Run it once per tab or session, at most 3 per answer, and still name them in your reply.
+
 ## Opening a tab
 
 `floatterm-tab new [--under] [--claude <prompt>] [--label <name>] [--cwd <dir>]` opens a tab in the background and prints its id. It shows in the tab bar; the user goes to it when they're ready.

@@ -7,6 +7,10 @@
 --                                Preview here, Copy full path, Don't open. What you
 --                                picked goes back to the script (M.result). Offers
 --                                aren't saved: they don't outlive nvim.
+--   bin/floatterm-offer-tab <id> M.offer_tab: an Ask's Claude (lua/floatterm/asks)
+--                                offers the tab or closed session its answer points
+--                                at. Shown the same way, with 👉 in the bar: Go to tab
+--                                (g) or Open as a tab (o), and Stay here (Esc).
 --   bin/floatterm-tab new ...    M.open_tab: a new tab, under the one asking or beside
 --                                it, a shell or a Claude started with a prompt, opened
 --                                in the background so nothing takes the focus.
@@ -34,7 +38,9 @@ local function find_tab(tab_id)
   return nil
 end
 
--- Offers waiting, by tab buffer: lists of { id, path }. What was picked, by offer id.
+-- Offers waiting, by tab buffer: lists of { id, path } for a file, { id, uid } for an
+-- open tab or { id, session } (an entry from lua/floatterm/sessions) for a closed one.
+-- What was picked, by offer id.
 local waiting = {}
 local results = {}
 local next_offer = 1
@@ -48,6 +54,18 @@ local popup = nil -- { win, buf, offer, record_buf }
 -- Offers waiting on the tab `record`, oldest first.
 function M.waiting(record)
   return record and waiting[record.buf] or {}
+end
+
+-- What the bar shows on the tab `record` while offers wait there: 📄 for a file, 👉
+-- for a tab or session, or nil.
+function M.marker(record)
+  local list = M.waiting(record)
+  for _, offer in ipairs(list) do
+    if offer.path then
+      return "📄"
+    end
+  end
+  return #list > 0 and "👉" or nil
 end
 
 local function redraw_bar()
@@ -132,12 +150,64 @@ local function preview(path)
   vim.keymap.set({ "n", "x" }, "y", '"+y', { buffer = buf, nowait = true })
 end
 
-local CHOICES = {
+local FILE_CHOICES = {
   { "o", "Open in nvim" },
   { "p", "Preview here" },
   { "y", "Copy full path" },
   { "n", "Don't open" },
 }
+
+-- The open tab a tab offer points at, or nil once it has closed.
+local function offered_tab(offer)
+  local record = offer.uid and require("floatterm.groups").by_uid(offer.uid)
+  return record and record.kind ~= "group" and record or nil
+end
+
+-- The pop-up's top two lines and its choices ({ key, text }) for `offer`. A tab's
+-- number is worked out as it shows, since numbers move as tabs come and go.
+local function describe(offer)
+  if offer.path then
+    return vim.fn.fnamemodify(offer.path, ":t"), vim.fn.fnamemodify(offer.path, ":h"), FILE_CHOICES
+  end
+  local stay = { "Esc", "Stay here" }
+  if offer.session then
+    local entry = offer.session
+    local folder = entry.cwd and vim.fn.fnamemodify(entry.cwd, ":~") or ""
+    return entry.title, "closed session · " .. folder, { { "o", "Open as a tab" }, stay }
+  end
+  local record = offered_tab(offer)
+  if not record then
+    return "A tab that has closed since", "", { stay }
+  end
+  local name = vim.trim((floatterm().name(record):gsub("%s+", " ")))
+  local number = require("floatterm.numbers").label(record) or "?"
+  local folder = record.cwd and vim.fn.fnamemodify(record.cwd, ":~") or ""
+  return name, "tab " .. number .. " · " .. folder, { { "g", ("Go to tab %s (%s)"):format(number, name) }, stay }
+end
+
+-- Does what `key` picks for a tab offer: g goes to the tab, o opens the session as a
+-- tab, anything else (Esc) stays.
+local function choose_tab(key, offer, record_buf)
+  if key == "g" then
+    local record = offered_tab(offer)
+    finish(record_buf, offer, record and "went" or "stayed")
+    if record then
+      floatterm().focus_buf(record.buf)
+    end
+    back_to_terminal()
+  elseif key == "o" then
+    local buf, why = require("floatterm.sessions").reopen(offer.session)
+    finish(record_buf, offer, buf and "opened" or "stayed")
+    if not buf then
+      vim.notify("floatterm: couldn't open it: " .. tostring(why), vim.log.levels.WARN)
+      back_to_terminal()
+    end
+  else
+    finish(record_buf, offer, "stayed")
+    back_to_terminal()
+  end
+  vim.schedule(show_next)
+end
 
 local function choose(key)
   if not (popup and popup.armed) then
@@ -145,7 +215,9 @@ local function choose(key)
   end
   local offer, record_buf = popup.offer, popup.record_buf
   close_popup()
-  if key == "o" then
+  if not offer.path then
+    choose_tab(key, offer, record_buf)
+  elseif key == "o" then
     finish(record_buf, offer, "opened")
     floatterm().hide()
     vim.cmd.tabnew(vim.fn.fnameescape(offer.path))
@@ -183,13 +255,15 @@ show_next = function()
     return
   end
 
-  local lines = {
-    " " .. vim.fn.fnamemodify(offer.path, ":t"),
-    " " .. vim.fn.fnamemodify(offer.path, ":h"),
-    "",
-  }
-  for _, choice in ipairs(CHOICES) do
-    table.insert(lines, "  " .. choice[1] .. "  " .. choice[2])
+  local first, second, choices = describe(offer)
+  local lines = { " " .. first, " " .. second, "" }
+  -- Keys padded to the widest, so "Esc" lines up with the one-letter keys.
+  local key_width = 0
+  for _, choice in ipairs(choices) do
+    key_width = math.max(key_width, #choice[1])
+  end
+  for _, choice in ipairs(choices) do
+    table.insert(lines, "  " .. choice[1] .. string.rep(" ", key_width - #choice[1]) .. "  " .. choice[2])
   end
   local width = 0
   for _, line in ipairs(lines) do
@@ -203,8 +277,8 @@ show_next = function()
   local ns = api.nvim_create_namespace "floatterm_offer"
   api.nvim_buf_set_extmark(buf, ns, 0, 0, { end_col = #lines[1], hl_group = "Title" })
   api.nvim_buf_set_extmark(buf, ns, 1, 0, { end_col = #lines[2], hl_group = "Comment" })
-  for i = 1, #CHOICES do
-    api.nvim_buf_set_extmark(buf, ns, 2 + i, 2, { end_col = 3, hl_group = "FloatTermHintKey" })
+  for i, choice in ipairs(choices) do
+    api.nvim_buf_set_extmark(buf, ns, 2 + i, 2, { end_col = 2 + #choice[1], hl_group = "FloatTermHintKey" })
   end
   vim.cmd "stopinsert"
   local win = api.nvim_open_win(buf, true, {
@@ -227,14 +301,17 @@ show_next = function()
   vim.defer_fn(function()
     this.armed = true
   end, M.ARM_MS)
-  for _, choice in ipairs(CHOICES) do
-    vim.keymap.set("n", choice[1], function()
-      choose(choice[1])
-    end, { buffer = buf, nowait = true })
+  for _, choice in ipairs(choices) do
+    if choice[1] ~= "Esc" then
+      vim.keymap.set("n", choice[1], function()
+        choose(choice[1])
+      end, { buffer = buf, nowait = true })
+    end
   end
+  -- Esc and q are "Don't open" for a file and "Stay here" for a tab.
   for _, lhs in ipairs { "<Esc>", "q" } do
     vim.keymap.set("n", lhs, function()
-      choose "n"
+      choose(offer.path and "n" or "Esc")
     end, { buffer = buf, nowait = true })
   end
   -- Leaving it some other way (a click elsewhere) leaves the offer waiting.
@@ -252,6 +329,18 @@ show_next = function()
 end
 M.show_next = show_next
 
+-- Puts `offer` in the queue of the tab `record` and shows it if you're there. Returns
+-- its id.
+local function queue(record, offer)
+  offer.id = tostring(next_offer)
+  next_offer = next_offer + 1
+  waiting[record.buf] = waiting[record.buf] or {}
+  table.insert(waiting[record.buf], offer)
+  redraw_bar()
+  vim.schedule(show_next)
+  return offer.id
+end
+
 -- For bin/floatterm-offer: offers `path` from the tab `tab_id`. Returns the offer's id
 -- for M.result, or "" when there's no such tab or file.
 function M.offer(tab_id, path)
@@ -260,17 +349,41 @@ function M.offer(tab_id, path)
   if not record or vim.fn.filereadable(path) ~= 1 then
     return ""
   end
-  local id = tostring(next_offer)
-  next_offer = next_offer + 1
-  waiting[record.buf] = waiting[record.buf] or {}
-  table.insert(waiting[record.buf], { id = id, path = path })
-  redraw_bar()
-  vim.schedule(show_next)
-  return id
+  return queue(record, { path = path })
 end
 
--- What was picked for offer `id`: "opened", "previewed", "copied", "not opened", or ""
--- while it's still waiting.
+-- For bin/floatterm-offer-tab: offers, from the tab `tab_id` (an Ask), the tab or
+-- session `target` its answer points at: an open tab's uid, or a session id (a closed
+-- session, or one open in a tab, which is offered as that tab). Returns the offer's id
+-- for M.result, or "" when there's no such tab, or `target` is neither.
+function M.offer_tab(tab_id, target)
+  local record = find_tab(tab_id)
+  if not record or type(target) ~= "string" or target == "" then
+    return ""
+  end
+  local groups = require "floatterm.groups"
+  local tab = groups.by_uid(target)
+  if not tab then
+    for _, other in ipairs(floatterm().tabs()) do
+      if other.session_id == target then
+        tab = other
+        break
+      end
+    end
+  end
+  if tab and tab.kind ~= "group" then
+    return queue(record, { uid = tab.uid })
+  end
+  for _, entry in ipairs(require("floatterm.sessions").list()) do
+    if entry.id == target then
+      return queue(record, { session = entry })
+    end
+  end
+  return ""
+end
+
+-- What was picked for offer `id`: "opened", "previewed", "copied", "not opened" for a
+-- file; "went", "opened", "stayed" for a tab; or "" while it's still waiting.
 function M.result(id)
   return results[tostring(id)] or ""
 end
@@ -370,7 +483,7 @@ function M.setup()
       for buf, list in pairs(waiting) do
         if not floatterm().record(buf) then
           for _, offer in ipairs(list) do
-            results[offer.id] = "not opened"
+            results[offer.id] = offer.path and "not opened" or "stayed"
           end
           waiting[buf] = nil
         end
