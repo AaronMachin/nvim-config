@@ -788,6 +788,37 @@ describe("tab bar", function()
       assert.truthy(asks_mod.group())
     end)
 
+    it("keeps an unread Ask in view while Asks is folded, and folds it once you've looked", function()
+      tabbar.setup()
+      local plain = H.sleep_tab { label = "shell" }
+      local unread = asks_mod.start("unread question", nil)
+      local read = asks_mod.start("read question", nil)
+      ft.focus_buf(plain)
+      local now = os.time()
+      ft.update(unread, { status = "done", ask_answered_at = now, ask_seen_at = now - 60 })
+      ft.update(read, { status = "done", ask_answered_at = now - 60, ask_seen_at = now - 30 })
+      H.wait(1000, function()
+        return asks_mod.group().children_folded == true
+      end, "Asks didn't fold")
+      local text = table.concat(draw(), "\n")
+      assert.truthy(text:find("🔎 Asks", 1, true), text)
+      assert.truthy(text:find("unread question", 1, true), text)
+      assert.is_nil((text:gsub("unread question", "")):find("read question", 1, true), text)
+
+      -- Looking at it marks it seen; once you're elsewhere it folds away with the rest.
+      ft.focus_buf(unread)
+      H.wait(1000, function()
+        return (ft.record(unread).ask_seen_at or 0) >= now
+      end, "showing the Ask didn't mark it seen")
+      ft.focus_buf(plain)
+      H.wait(1000, function()
+        return asks_mod.group().children_folded == true
+      end, "Asks didn't fold again")
+      text = table.concat(draw(), "\n")
+      assert.truthy(text:find("🔎 Asks", 1, true), text)
+      assert.is_nil(text:find("question", 1, true), text)
+    end)
+
     it("lists p on an Ask only, and p keeps it", function()
       local plain = claude_tab { label = "plain", status = "done" }
       local buf = ask_tab { status = "done", ask_answered_at = os.time() }

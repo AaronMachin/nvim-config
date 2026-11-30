@@ -1,5 +1,5 @@
--- lua/floatterm/remote, bin/floatterm-offer and bin/floatterm-tab: files offered in a
--- pop-up, and tabs opened from a tab.
+-- lua/floatterm/remote, bin/floatterm-offer, bin/floatterm-offer-tab and bin/floatterm-tab:
+-- files and tabs offered in a pop-up, and tabs opened from a tab.
 
 local H = require "test_helpers"
 
@@ -160,6 +160,77 @@ describe("floatterm remote", function()
     end)
   end)
 
+  describe("offering a tab", function()
+    it("offers a tab from an Ask, and goes there with g", function()
+      local asking = H.sleep_tab { label = "asking" }
+      local target = H.sleep_tab { label = "steward" }
+      ft.focus_buf(asking)
+      api.nvim_set_current_win(ft.window())
+      local id = remote.offer_tab(ft.record(asking).id, ft.record(target).uid)
+      assert.truthy(id ~= "")
+      settle()
+      local lines = popup_lines()
+      assert.truthy(lines, "no pop-up")
+      local number = require("floatterm.numbers").label(ft.record(target))
+      assert.truthy(vim.tbl_contains(lines, ("  g    Go to tab %s (steward)"):format(number)), vim.inspect(lines))
+      assert.truthy(vim.tbl_contains(lines, "  Esc  Stay here"), vim.inspect(lines))
+      press "g"
+      assert.equals("went", remote.result(id))
+      assert.equals(target, ft.current_buf())
+      assert.is_nil(popup_lines())
+    end)
+
+    it("offers a closed session as a tab, and opens it with o", function()
+      local sessions = require "floatterm.sessions"
+      local entry = { id = "0b1c-closed", cwd = vim.uv.cwd(), title = "Old work", mtime = os.time() }
+      H.stub(sessions, "list", function()
+        return { entry }
+      end)
+      local reopened
+      H.stub(sessions, "reopen", function(e)
+        reopened = e
+        return 1
+      end)
+      local asking = H.sleep_tab { label = "asking" }
+      api.nvim_set_current_win(ft.window())
+      local id = remote.offer_tab(ft.record(asking).id, "0b1c-closed")
+      assert.truthy(id ~= "")
+      settle()
+      local lines = popup_lines()
+      assert.truthy(lines, "no pop-up")
+      assert.equals(" Old work", lines[1])
+      assert.truthy(vim.tbl_contains(lines, "  o    Open as a tab"), vim.inspect(lines))
+      assert.truthy(vim.tbl_contains(lines, "  Esc  Stay here"), vim.inspect(lines))
+      press "o"
+      assert.equals("opened", remote.result(id))
+      assert.equals(entry, reopened)
+    end)
+
+    it("stays with Esc", function()
+      local asking = H.sleep_tab { label = "asking" }
+      local target = H.sleep_tab { label = "other" }
+      ft.focus_buf(asking)
+      api.nvim_set_current_win(ft.window())
+      local id = remote.offer_tab(ft.record(asking).id, ft.record(target).uid)
+      settle()
+      assert.truthy(popup_lines(), "no pop-up")
+      press "<Esc>"
+      assert.equals("stayed", remote.result(id))
+      assert.equals(asking, ft.current_buf())
+      assert.is_nil(popup_lines())
+    end)
+
+    it("refuses a target that's no tab or session", function()
+      H.stub(require "floatterm.sessions", "list", function()
+        return {}
+      end)
+      local asking = H.sleep_tab { label = "asking" }
+      local target = H.sleep_tab { label = "other" }
+      assert.equals("", remote.offer_tab(ft.record(asking).id, "no-such-thing"))
+      assert.equals("", remote.offer_tab(99999, ft.record(target).uid))
+    end)
+  end)
+
   describe("opening a tab", function()
     it("opens a Claude tab under the asking tab, with its prompt and label, leaving you where you are", function()
       local asking = H.sleep_tab { label = "lead" }
@@ -235,6 +306,32 @@ describe("floatterm remote", function()
       assert.equals(1, result.code)
       assert.equals(vim.fn.resolve(vim.fn.fnamemodify(file, ":p")), vim.fn.resolve(vim.trim(result.stdout)))
       assert.truthy(result.stderr:find("not running in a floatterm tab", 1, true))
+    end)
+
+    it("floatterm-offer-tab waits for your choice and prints it", function()
+      local buf = H.sleep_tab { label = "api" }
+      local target = H.sleep_tab { label = "other" }
+      ft.focus_buf(buf)
+      api.nvim_set_current_win(ft.window())
+      local result = run("floatterm-offer-tab", { ft.record(target).uid }, buf, function()
+        H.wait(5000, function()
+          return popup_lines() ~= nil
+        end, "no pop-up")
+        settle()
+        press "<Esc>"
+      end)
+      assert.equals(0, result.code, result.stderr)
+      assert.equals("stayed", vim.trim(result.stdout))
+    end)
+
+    it("floatterm-offer-tab says so for a target that's no tab or session", function()
+      H.stub(require "floatterm.sessions", "list", function()
+        return {}
+      end)
+      local buf = H.sleep_tab { label = "api" }
+      local result = run("floatterm-offer-tab", { "no-such-thing" }, buf)
+      assert.equals(1, result.code)
+      assert.truthy(result.stderr:find("no open tab or closed session", 1, true), result.stderr)
     end)
 
     it("floatterm-tab new opens a tab and prints its id", function()

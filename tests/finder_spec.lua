@@ -365,21 +365,47 @@ describe("palette", function()
     press "<Esc><Esc>"
   end)
 
-  it("says a group you made is empty rather than closing silently", function()
-    local messages = H.capture_notify()
+  it("goes into the tab bar on a group you pick", function()
+    local tabbar = require "floatterm.tabbar"
+    tabbar.setup()
     local a = H.sleep_tab { label = "a" }
-    local group = require("floatterm.groups").new_group_for(a, "Reviews")
-    require("floatterm.groups").set_parent(a, nil)
-    assert.truthy(ft.record(group))
-    local row
-    for _, r in ipairs(finder.entries(nil)) do
-      if r.record and r.record.buf == group then
-        row = r
+    local b = H.sleep_tab { label = "b" }
+    local group = require("floatterm.groups").new_group_for(b, "Reviews")
+    local ask = H.sleep_tab { label = "a question" }
+    require("floatterm.asks").adopt(ask)
+    local heading = require("floatterm.asks").group()
+    ft.focus_buf(a)
+    api.nvim_set_current_win(ft.window())
+
+    -- Its number, then Enter.
+    local number = require("floatterm.numbers").label(ft.record(group))
+    open_palette()
+    api.nvim_feedkeys(number, "tx", false)
+    H.flush(100)
+    press "<CR>"
+    H.wait(2000, function()
+      return tabbar.window() and api.nvim_get_current_win() == tabbar.window()
+    end, "not in the tab bar")
+    assert.equals(group, tabbar.selected().buf)
+    H.wait(1000, function()
+      return finder.session() == nil
+    end, "the palette didn't close")
+
+    -- `a` puts the Asks heading first, and Enter on it unfolds it in the bar.
+    api.nvim_set_current_win(ft.window())
+    assert.equals(heading, ranked("a")[1].record)
+    for _, row in ipairs(finder.entries(nil)) do
+      if row.record == heading then
+        row.run ""
       end
     end
-    assert.truthy(row)
-    row.run ""
-    assert.is_not_nil(H.notified(messages, "Reviews is empty"))
+    H.wait(1000, function()
+      return api.nvim_get_current_win() == tabbar.window()
+    end, "not in the tab bar")
+    assert.equals(heading.buf, tabbar.selected().buf)
+    H.wait(1000, function()
+      return heading.children_folded == nil
+    end, "Asks didn't unfold")
   end)
 
   it("starts an Ask from the button with what you typed", function()

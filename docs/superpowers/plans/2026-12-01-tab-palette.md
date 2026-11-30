@@ -255,3 +255,28 @@ Design: "Filters (d423 to d425)" in the spec.
 - [ ] **Step 3: Implement.** Pop-up keys shown on its lines (CLAUDE.md: keys shown where they're used). The Ask's prompt: when the answer names a tab or a session, run `<repo>/bin/floatterm-offer-tab <uid or session id>` straight away, once per target, at most 3. Keep `floatterm-goto` for when A says "take me there". The floatterm skill gets a line on `floatterm-offer-tab`. README lines for the tab offer, unread Asks, group numbers and the A heading.
 - [ ] **Step 4: Run** the specs, then `make test`; expect PASS apart from known flaky `remote_spec`/`restore_spec` one-offs.
 - [ ] **Step 5: Commit** "Asks offer the tab they found, unread Asks stay in view, and groups open the bar" and push.
+
+### Task 10: Found lines and the Ask's answer card (d427, d429)
+
+Builds on Task 9's tab offer.
+
+**Files:**
+- Modify: `lua/floatterm/remote.lua` (keep every offer on its tab), `lua/floatterm/claude_notes.lua` (Found section in the box; an Ask's own schema and answer card), `lua/floatterm/tabbar.lua` (`f` and `n` keys on a selected tab, ↗ marker, clicks on Found and follow-up lines), `README.md`
+- Test: `tests/remote_spec.lua`, `tests/claude_notes_spec.lua`, `tests/tabbar_spec.lua`
+
+**Interfaces:**
+- Produces:
+  - `record.found`: every offer the tab has made, file or tab or session, kept after you act on or dismiss it: `{ { kind = "file"|"tab"|"session", target, label, acted = "went"|"opened"|... or nil } }`, newest last, at most 10, saved with the tab by restore.
+  - `remote.show_found(buf)`: brings back the pop-up listing the tab's found offers with their keys (`g`/`o`/`p` inside the pop-up as now, plus a number key per entry when there are several).
+  - Bar keys on the selected tab: `f` (Found pop-up), `n` (pick an Ask follow-up), shown in the bar's key popup only when they apply.
+  - ↗ before the name in the bar while a tab has a found offer you haven't acted on.
+  - The Ask's summary run uses its own schema: `question` (the latest), `answer` (one line, starting "Yes:", "No:" or "Here:" when it fits), `follow_ups` (up to 2 short questions), plus the usual `title`, `now`, `for_you`, `mark`.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `remote_spec`: `it("keeps an offer on its tab after Esc, and f brings it back")`; `it("keeps at most 10, newest last, and restore keeps them")`.
+  - `claude_notes_spec`: `it("draws Found at the top of a tab's box, with a click target per line and the f hint")`; `it("draws an Ask's box as an answer card")`: lines in order: `❝ <question>`, the answer, a rule, `Found` lines, a rule, `Ask next · click, or n to pick` with the follow-ups, then `✓ done · closes in … · p keep`; `it("asks an Ask's summary run for question, answer and follow-ups")` (schema and instructions for Ask records differ from other tabs).
+  - `tabbar_spec`: `it("shows ↗ until you act on a found offer")`; `it("f and n on a selected Ask")` (f shows the Found pop-up; n with `H.answer_select` sends the follow-up into the Ask's terminal followed by Enter); `it("clicking a Found line acts on it, and a follow-up line sends it")`.
+- [ ] **Step 2: Run** the three spec files; expect the new tests to fail.
+- [ ] **Step 3: Implement.** Keys shown where they're used (CLAUDE.md). A follow-up is sent with `vim.fn.chansend(record.job, text .. "\r")` only when the Ask's status is done, never while Claude is working or asking. README lines.
+- [ ] **Step 4: Run** the specs, then `make test`.
+- [ ] **Step 5: Commit** "Keep what a tab offered under Found, and give Asks an answer card" and push.

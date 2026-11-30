@@ -4,9 +4,13 @@
 -- An Ask is a Claude tab (record.ask) under the Asks heading, the bar's first row
 -- (lua/floatterm/groups keeps it first). It runs in the folder of the tab you asked
 -- from, so gh and git default to that repo, with a system prompt listing every tab and
--- where closed sessions are kept, and `bin/floatterm-goto <uid>` to take you to a tab.
+-- where closed sessions are kept. When its answer names a tab or a session it offers
+-- it straight away (`bin/floatterm-offer-tab`, a pop-up with Go to tab, Open as a tab
+-- or Stay here), and `bin/floatterm-goto <uid>` takes you there when you ask.
 -- The heading is folded unless you're on it or in an Ask, and goes once its last Ask
--- closes. Each Ask is remembered (asks.history) once its Claude has a session, so it
+-- closes. An Ask that has answered since you last had it on screen is unread
+-- (ask_seen_at, set by M.mark_seen) and stays in view under the folded heading until
+-- you've looked. Each Ask is remembered (asks.history) once its Claude has a session, so it
 -- can be found again after it closes.
 --
 -- An Ask closes itself `ask_hours` (a setting) after Claude's last answer, unless Claude
@@ -24,7 +28,8 @@ M.UID = "asks"
 -- How many remembered Asks are kept, newest first.
 local HISTORY_MAX = 500
 
--- This repo's root, for the path to bin/floatterm-goto in the system prompt.
+-- This repo's root, for the paths to bin/floatterm-goto and bin/floatterm-offer-tab in
+-- the system prompt.
 local REPO = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h:h")
 
 local function ft()
@@ -93,7 +98,7 @@ local function tab_lines()
   local lines = {}
   for _, record in ipairs(floatterm.tabs()) do
     local label = labels[record]
-    if label then
+    if label and record.uid ~= M.UID then
       local parts = {
         label,
         "uid: " .. tostring(record.uid),
@@ -158,6 +163,9 @@ function M.prompt_for(question, from_record)
   end
   vim.list_extend(out, {
     "Read transcripts, and use gh and git to check pull requests and branches, but change nothing: no edits, commits, pushes, comments or merges.",
+    ("When your answer names a tab or a session, run `%s/bin/floatterm-offer-tab <uid or session id>` straight away, without asking first: the tab's uid from the list above for an open tab, or the session id (the transcript's file name without .jsonl) for a closed one. It shows A a pop-up to go to that tab, open the session as a tab, or stay where they are, and prints what they picked (went, opened, stayed, or still waiting). Run it once per tab or session, and at most 3 times per answer."):format(
+      REPO
+    ),
     ("When A asks to go to a tab, run `%s/bin/floatterm-goto <uid>` with the tab's uid from the list above. Use the uid, not the number: numbers change as tabs come and go."):format(
       REPO
     ),
@@ -213,6 +221,26 @@ function M.sync_fold(selected_record)
   end
   floatterm.update(group.buf, { children_folded = folded or vim.NIL })
   return true
+end
+
+-- Whether Claude has answered in the Ask `record` since you last had it on screen.
+function M.is_unread(record)
+  return M.is_ask(record)
+    and type(record.ask_answered_at) == "number"
+    and record.ask_answered_at > (tonumber(record.ask_seen_at) or 0)
+end
+
+-- Marks the Ask showing in the float as seen, so it folds away with the rest once you
+-- leave it. Only while it's unread, so a redraw that calls this doesn't change the
+-- record (and fire another redraw) every time.
+function M.mark_seen()
+  local floatterm = ft()
+  local buf = floatterm.current_buf()
+  local record = buf and floatterm.record(buf)
+  if not (record and floatterm.layout().open and M.is_unread(record)) then
+    return
+  end
+  floatterm.update(buf, { ask_seen_at = math.max(os.time(), record.ask_answered_at) })
 end
 
 -- How long, in seconds, before the Ask `record` closes, as of `now`: nil when it's kept,

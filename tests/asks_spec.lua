@@ -179,6 +179,25 @@ describe("asks", function()
     assert.truthy(asks.prompt_for("q", nil):find("Fixing the login loop", 1, true))
   end)
 
+  it("tells an Ask to offer the tab its answer points at", function()
+    H.sleep_tab { label = "alpha" }
+    local prompt = asks.prompt_for("q", nil)
+    local offer = H.config .. "/bin/floatterm-offer-tab"
+    local said
+    for paragraph in (prompt .. "\n\n"):gmatch "(.-)\n\n" do
+      if paragraph:find(offer, 1, true) then
+        said = paragraph
+      end
+    end
+    assert.truthy(said, prompt)
+    assert.truthy(said:find("uid", 1, true), said)
+    assert.truthy(said:find("session id", 1, true), said)
+    assert.truthy(said:find("without asking", 1, true), said)
+    assert.truthy(said:find("at most 3", 1, true), said)
+    -- floatterm-goto stays for when A asks to be taken there.
+    assert.truthy(prompt:find("floatterm-goto", 1, true))
+  end)
+
   it("folds Asks unless you're on it or in an Ask", function()
     local a = H.sleep_tab { label = "a" }
     local first = asks.start("one", ft.record(a))

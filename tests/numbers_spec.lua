@@ -1,5 +1,5 @@
 -- lua/floatterm/numbers: tabs numbered 1, 2, 3 in bar order, with Asks numbered A1, A2
--- on their own and the Asks heading left without a number.
+-- on their own and the Asks heading A.
 
 local H = require "test_helpers"
 
@@ -48,10 +48,11 @@ describe("tab numbers", function()
     assert.is_nil(numbers.find "9")
   end)
 
-  it("gives the Asks heading no number", function()
+  it("numbers the Asks heading A", function()
     local heading = ft.new_group { label = "Asks", uid = "asks" }
     local after = H.sleep_tab()
-    assert.is_nil(numbers.label(ft.record(heading)))
+    assert.equals("A", numbers.label(ft.record(heading)))
+    assert.equals(ft.record(heading), numbers.find "a")
     assert.equals("1", numbers.label(ft.record(after)))
     assert.equals("1", numbers.all()[ft.record(after)])
   end)
