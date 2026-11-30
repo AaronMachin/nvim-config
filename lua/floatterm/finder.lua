@@ -9,7 +9,8 @@
 --     apply to Steward 13", or "no tab" with the float hidden)
 --   - with the Decisions filter on, every decision from the decisions mod
 --     ("● d178 Sandbox client: its tokens act as root · tab 16", ● waiting, ✓ answered),
---     with the whole decision in the preview beside the list. Enter goes to the tab its
+--     with the whole decision in a preview beside the list, shown only while the
+--     Decisions filter is on so the list has the full width otherwise. Enter goes to the tab its
 --     session is in, or reopens that session
 --   - always last, a button: "✳ Ask Claude: “what you typed” (Ctrl+s)" starts an Ask
 --
@@ -27,8 +28,8 @@
 --   3. what was said: a moment after you stop typing, ripgrep searches the transcripts
 --      of open Claude tabs and closed sessions for your exact words, and the line it
 --      matched shows on the row (decisions aren't searched this way)
--- With nothing typed: open tabs in bar order, then actions, then closed sessions, newest
--- first. While the palette is open, the tab bar shows each tab's number.
+-- With nothing typed: open tabs in bar order, then actions, then decisions (when that
+-- filter is on), then closed sessions, newest first. While the palette is open, the tab bar shows each tab's number.
 
 local M = {}
 
@@ -41,7 +42,10 @@ local MIN_SEARCH = 3
 local SNIPPET = 50
 
 -- Where each kind of row sorts with nothing typed, and within each tier of matching.
-local KIND_BASE = { tab = 0, action = 10000, session = 20000, decision = 30000 }
+-- Decisions go straight after the actions, so turning them on shows them without
+-- scrolling past every closed session. Each base leaves room for the rows of its kind,
+-- and all of them stay under a tier's 100000.
+local KIND_BASE = { tab = 0, action = 10000, decision = 20000, session = 70000 }
 local TIER = { empty = 100000, number = 200000, prefix = 300000, words = 400000, hit = 500000 }
 local BUTTON_SCORE = 1e9
 
@@ -597,12 +601,22 @@ function M.open()
   end
 
   -- Turns the filter `filter` on or off, keeping what was typed, and redraws the chips.
-  local function toggle(filter)
+  local function toggle(filter, prompt_bufnr)
     M.filters[filter.name] = not M.filters[filter.name]
     picker.results_title = M.filter_title(M.filters)
     pcall(function()
       picker.layout.results.border:change_title(picker.results_title)
     end)
+    -- The preview only has something to show for decisions, so it's there only while
+    -- they are.
+    local showing = picker.previewer ~= nil
+    if showing ~= M.filters.decisions then
+      require("telescope.actions.layout").toggle_preview(prompt_bufnr)
+      picker.results_title = M.filter_title(M.filters)
+      pcall(function()
+        picker.layout.results.border:change_title(picker.results_title)
+      end)
+    end
     refresh()
   end
 
@@ -619,16 +633,16 @@ function M.open()
   }
 
   local target_name = target and one_line(ft().name(target)) or "no tab"
-  picker = pickers.new({}, {
+  -- Telescope reads hide_on_startup from the first table only: the preview is hidden
+  -- until Decisions is turned on (Alt+d), so the list starts at full width.
+  picker = pickers.new({ preview = { hide_on_startup = true } }, {
     prompt_title = "Go to tab · actions apply to " .. target_name,
     results_title = M.filter_title(M.filters),
     finder = make_finder(),
     sorter = sorter,
     previewer = previewer,
     sorting_strategy = "ascending",
-    -- The list gets most of the width, so the filter chips in its title fit.
-    layout_strategy = "horizontal",
-    layout_config = { prompt_position = "top", preview_width = 0.4 },
+    layout_config = { prompt_position = "top" },
     attach_mappings = function(prompt_bufnr, map)
       actions.select_default:replace(function()
         local selected = action_state.get_selected_entry()
@@ -640,7 +654,7 @@ function M.open()
       -- Telescope's own Alt keys don't include these; mapping them here wins anyway.
       for _, filter in ipairs(FILTERS) do
         map({ "i", "n" }, filter.lhs, function()
-          toggle(filter)
+          toggle(filter, prompt_bufnr)
         end)
       end
       api.nvim_create_autocmd("TextChangedI", {

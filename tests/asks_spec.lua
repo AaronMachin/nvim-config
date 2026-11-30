@@ -114,19 +114,8 @@ describe("asks", function()
     assert.equals(vim.fn.expand "~" .. "/.claude/projects", args[add_at + 2])
   end)
 
-  it("tells an Ask where decisions are and lets it read them", function()
-    -- ~/.claude/decisions outside tests; minimal_init points it at a temp folder.
-    local folder = require("floatterm.decisions").root
-    assert.equals("/", folder:sub(1, 1), "a full path, not ~")
-    local prompt = asks.prompt_for("q", nil)
-    assert.truthy(prompt:find(folder .. "/<repo>/d<n>.json", 1, true), prompt)
-    for _, word in ipairs { "title", "scenario", "options", "answer", "session" } do
-      assert.truthy(prompt:find(word, 1, true), word)
-    end
-    assert.truthy(prompt:find("I made a decision about", 1, true), prompt)
-    assert.truthy(prompt:find("search", 1, true), prompt)
-
-    asks.start("q", nil)
+  -- The --add-dir folders the fake claude was started with.
+  local function added_dirs()
     local args = argv_from(log)
     local dirs = {}
     for i, arg in ipairs(args) do
@@ -134,7 +123,34 @@ describe("asks", function()
         table.insert(dirs, args[i + 1])
       end
     end
-    assert.same({ vim.fn.expand "~" .. "/.claude/projects", folder }, dirs)
+    return dirs
+  end
+
+  it("tells an Ask where decisions are and lets it read them", function()
+    local decisions = require "floatterm.decisions"
+    local folder = H.tmpdir "decisions"
+    H.stub(decisions, "root", folder)
+    local prompt = asks.prompt_for("q", nil)
+    assert.truthy(prompt:find(folder .. "/<repo>/d<n>.json", 1, true), prompt)
+    for _, word in ipairs { "title", "scenario", "options", "answer", "session" } do
+      assert.truthy(prompt:find(word, 1, true), word)
+    end
+    assert.truthy(prompt:find("I made a decision about", 1, true), prompt)
+    assert.truthy(prompt:find("search", 1, true), prompt)
+    assert.truthy(prompt:find('Ignore folders whose name contains "replay"', 1, true), prompt)
+
+    asks.start("q", nil)
+    assert.same({ vim.fn.expand "~" .. "/.claude/projects", folder }, added_dirs())
+  end)
+
+  it("leaves decisions out when there's no decisions folder", function()
+    local missing = H.tmpdir "nothing" .. "/decisions"
+    H.stub(require "floatterm.decisions", "root", missing)
+    local prompt = asks.prompt_for("q", nil)
+    assert.falsy(prompt:find(missing, 1, true), prompt)
+    assert.falsy(prompt:find("d<n>.json", 1, true), prompt)
+    asks.start("q", nil)
+    assert.same({ vim.fn.expand "~" .. "/.claude/projects" }, added_dirs())
   end)
 
   it("lists every tab with its number and uid in the system prompt", function()

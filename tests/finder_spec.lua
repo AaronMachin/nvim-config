@@ -233,6 +233,26 @@ describe("palette", function()
     end
     assert.same({ "tab", "action", "session" }, kinds)
 
+    -- With Decisions on, its rows come straight after the actions, before closed sessions.
+    decision_file("app-1", { id = "d1", title = "A decision", state = "open", updatedAt = "2026-11-01" })
+    local all = vim.list_extend(finder.entries(target), finder.decision_rows())
+    local scored = {}
+    for _, row in ipairs(all) do
+      if row.kind ~= "button" then
+        table.insert(scored, { row = row, score = finder.score(row, "", nil) })
+      end
+    end
+    table.sort(scored, function(x, y)
+      return x.score < y.score
+    end)
+    kinds = {}
+    for _, item in ipairs(scored) do
+      if kinds[#kinds] ~= item.row.kind then
+        table.insert(kinds, item.row.kind)
+      end
+    end
+    assert.same({ "tab", "action", "decision", "session" }, kinds)
+
     local texts = vim.tbl_map(function(row)
       return row.text
     end, ranked("", nil, target))
@@ -454,6 +474,24 @@ describe("palette", function()
     assert.truthy(has_kind(shown(), "button"))
     assert.truthy(has_kind(shown(), "decision"))
     assert.equals("size", picker_now():_get_prompt())
+    press "<Esc><Esc>"
+  end)
+
+  it("shows the preview only while Decisions is on", function()
+    size_decision "s1"
+    H.sleep_tab { label = "one" }
+    open_palette()
+    local function preview_open()
+      local preview = picker_now().layout.preview
+      return preview ~= nil and preview.winid ~= nil and api.nvim_win_is_valid(preview.winid)
+    end
+    assert.falsy(preview_open(), "the preview is there on open")
+    press "<M-d>"
+    H.wait(2000, preview_open, "no preview after Alt+d")
+    press "<M-d>"
+    H.wait(2000, function()
+      return not preview_open()
+    end, "the preview stayed after Alt+d again")
     press "<Esc><Esc>"
   end)
 
