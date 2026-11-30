@@ -30,6 +30,7 @@ local settings = require "floatterm.settings"
 --   parent_uid    the uid of the tab this one sits under (lua/floatterm/groups), or nil
 --   cwd           the folder the tab started in
 --   label         a name the user gave it, or nil
+--   made_by       a group heading's maker: "you" (kept when empty) or "asks" (goes when empty), or nil
 --   command       what's running in it (a shell tab's foreground command), or nil
 --   title         the title the job set (Claude's task summary), or nil
 --   status        a Claude tab's "needs_you", "working" or "done", or nil
@@ -909,6 +910,7 @@ function M.new_group(opts)
     kind = "group",
     cwd = opts.cwd or vim.uv.cwd(),
     label = opts.label,
+    made_by = opts.made_by,
   }
   next_id = next_id + 1
   local at = opts.before and index_of(opts.before) or (#tabs + 1)

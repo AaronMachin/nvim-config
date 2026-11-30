@@ -983,7 +983,8 @@ local function hint_rows(record, width)
   end
   table.insert(keys, { move, "move earlier / later" })
   local asks = record.kind == "claude" or M.is_running(record)
-  table.insert(keys, { "x", asks and "close (asks first)" or "close" })
+  local mine = record.kind == "group" and record.made_by == "you"
+  table.insert(keys, { "x", mine and "delete the group (its tabs stay)" or asks and "close (asks first)" or "close" })
   table.insert(keys, { "d", record.mark == "done" and "not done" or "mark done" })
   table.insert(keys, { "t", "put a label on it" })
   if record.kind == "claude" then
@@ -1190,6 +1191,11 @@ local function close_selected()
     return
   end
   local floatterm = require "floatterm"
+  if record.kind == "group" and record.made_by == "you" then
+    -- The tabs under it stay, one level up.
+    require("floatterm.groups").delete_group(record.buf)
+    return
+  end
   local reason = nil
   if record.kind == "claude" then
     reason = "Claude session"

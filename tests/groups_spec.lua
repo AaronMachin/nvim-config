@@ -84,7 +84,7 @@ describe("tab groups", function()
       assert.truthy(first_line_of(shown.lines, "lead"):find "^[^%d]*1 ", table.concat(shown.lines, "\n"))
       assert.truthy(first_line_of(shown.lines, "other"):find "^[^%d]*2 ")
       assert.is_nil(find_line(shown.lines, "3 "))
-      assert.equals("Put child under tab number (0 for none): ", shown.prompt)
+      assert.equals("Put child under tab number (0 for none, n for a new group): ", shown.prompt)
       assert.equals(ft.record(lead).uid, ft.record(child).parent_uid)
       -- The numbers go once it's answered.
       assert.is_nil(first_line_of(draw(), "lead"):find "^[^%d]*1 ")
@@ -279,6 +279,80 @@ describe("tab groups", function()
       H.wait(3000, function()
         return #ft.tabs() == 0
       end, "the empty group heading should go")
+    end)
+  end)
+
+  describe("groups you make", function()
+    it("puts the tab under a new group named as you typed, where the tab was", function()
+      local a, b, c = H.sleep_tab { label = "a" }, H.sleep_tab { label = "b" }, H.sleep_tab { label = "c" }
+      local heading = groups.new_group_for(b, "PR watches")
+      assert.same({ "a", "PR watches", "b", "c" }, names())
+      assert.equals(ft.record(heading).uid, ft.record(b).parent_uid)
+      assert.equals("PR watches", ft.name(ft.record(heading)))
+      assert.equals("you", ft.record(heading).made_by)
+      assert.is_nil(ft.record(a).parent_uid)
+      assert.is_nil(ft.record(c).parent_uid)
+    end)
+
+    it("offers n for a new group from g", function()
+      H.sleep_tab { label = "a" }
+      local b = H.sleep_tab { label = "b" }
+      H.sleep_tab { label = "c" }
+      local prompts = H.answer_input("n", "PR watches")
+      groups.pick_parent(b)
+      assert.truthy(prompts[1]:find("(0 for none, n for a new group): ", 1, true), prompts[1])
+      assert.equals("New group name: ", prompts[2])
+      assert.same({ "a", "PR watches", "b", "c" }, names())
+      assert.equals(ft.tabs()[2].uid, ft.record(b).parent_uid)
+    end)
+
+    it("keeps a group you made once it's empty, but not an automatic one", function()
+      local a = H.sleep_tab { label = "a" }
+      local b = H.sleep_tab { label = "b" }
+      local mine = groups.new_group_for(b, "PR watches")
+      local auto = ft.new_group { label = "auto", before = a }
+      groups.set_parent(a, auto)
+      vim.fn.jobstop(ft.record(b).job)
+      vim.fn.jobstop(ft.record(a).job)
+      H.wait(3000, function()
+        return ft.record(b) == nil and ft.record(a) == nil
+      end, "the jobs should go")
+      groups.tidy()
+      assert.is_not_nil(ft.record(mine))
+      assert.equals(0, #groups.children(ft.record(mine)))
+      assert.is_nil(ft.record(auto))
+    end)
+
+    it("deletes a group and moves its tabs up a level", function()
+      local a, b = H.sleep_tab { label = "a" }, H.sleep_tab { label = "b" }
+      local heading = ft.new_group { label = "mine", before = b, made_by = "you" }
+      groups.set_parent(heading, a)
+      groups.set_parent(b, heading)
+      assert.is_true(groups.delete_group(heading))
+      assert.is_nil(ft.record(heading))
+      assert.equals(ft.record(a).uid, ft.record(b).parent_uid)
+      assert.same({ "a", "b" }, names())
+    end)
+
+    it("moves tabs to the top level when the deleted group had no parent", function()
+      local b = H.sleep_tab { label = "b" }
+      local heading = groups.new_group_for(b, "mine")
+      assert.is_true(groups.delete_group(heading))
+      assert.is_nil(ft.record(b).parent_uid)
+      assert.is_nil(ft.record(heading))
+    end)
+
+    it("deletes a group you made with x in the tab bar, without asking", function()
+      local b = H.sleep_tab { label = "b" }
+      local heading = groups.new_group_for(b, "mine")
+      ft.focus_buf(b)
+      draw()
+      tabbar.enter()
+      keys "k"
+      keys "x"
+      assert.is_nil(ft.record(heading))
+      assert.is_not_nil(ft.record(b))
+      assert.is_nil(ft.record(b).parent_uid)
     end)
   end)
 

@@ -418,6 +418,7 @@ local function snapshot()
       -- Where it sits among the tabs (lua/floatterm/groups).
       uid = record.uid,
       parent_uid = record.parent_uid,
+      made_by = record.made_by,
       children_folded = record.children_folded,
       workstream_slug = record.workstream_slug,
       workstream_asked = record.workstream_asked,
@@ -620,7 +621,7 @@ local function reopen(tab, report)
   local floatterm = require "floatterm"
   if tab.kind == "group" then
     -- Gone again once restoring is over if none of its children came back.
-    local buf = floatterm.new_group { label = tab.label, cwd = tab.cwd, uid = tab.uid }
+    local buf = floatterm.new_group { label = tab.label, cwd = tab.cwd, uid = tab.uid, made_by = tab.made_by }
     floatterm.update(buf, placed(tab))
     return false
   end

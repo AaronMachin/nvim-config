@@ -521,4 +521,35 @@ describe("restore", function()
       assert.equals("here", out.tabs[1].label)
     end)
   end)
+
+  it("keeps made_by over a restart, so a group you made stays when empty", function()
+    write_set(dir, project, "a", {
+      saved_at = 1,
+      tabs = {
+        { kind = "group", uid = "g1", label = "mine", cwd = project, made_by = "you" },
+        { kind = "group", uid = "g2", label = "auto", cwd = project },
+      },
+    })
+    local out = H.child(
+      project,
+      [[
+      local r = require "floatterm.restore"
+      r.setup()
+      r.restore()
+      vim.wait(300, function() return false end, 20)
+      r.save()
+      local tabs = {}
+      for _, t in ipairs(require("floatterm").tabs()) do
+        table.insert(tabs, { label = t.label, made_by = t.made_by or false })
+      end
+      io.stdout:write(vim.json.encode(tabs))
+    ]],
+      { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
+    )
+    local ok, tabs = pcall(vim.json.decode, out)
+    assert(ok, out)
+    assert.same({ { label = "mine", made_by = "you" } }, tabs)
+    local saved = vim.json.decode(H.read(dir .. "/" .. folder_key(project) .. "/a.json")).tabs
+    assert.equals("you", saved[1].made_by)
+  end)
 end)

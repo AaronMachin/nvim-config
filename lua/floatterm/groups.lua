@@ -5,7 +5,8 @@
 -- parent, then its children, then theirs. A parent can fold its children away
 -- (children_folded on the parent), which hides them in the tab bar and from
 -- next/previous. A group heading (kind = "group", lua/floatterm M.new_group) is a
--- parent with no job of its own; it goes once nothing sits under it.
+-- parent with no job of its own; it goes once nothing sits under it, unless you made it
+-- (made_by = "you", from `n` in `g`'s prompt), which stays until you delete it.
 --
 -- Linking is by hand (`g` in the tab bar) or suggested: when a Claude tab's first
 -- prompt points into a .superpowers/<slug>/ folder, the tab whose Claude wrote files
@@ -179,7 +180,7 @@ end
 local tidying = false
 
 -- Drops links to tabs that have gone (or that loop), removes group headings with
--- nothing under them, and puts the tabs in tree order.
+-- nothing under them (except ones you made), and puts the tabs in tree order.
 function M.tidy()
   local floatterm = package.loaded["floatterm"]
   if tidying or not floatterm then
@@ -194,7 +195,7 @@ function M.tidy()
       end
     end
     for _, record in ipairs(vim.list_slice(floatterm.tabs())) do
-      if record.kind == "group" and #M.children(record) == 0 then
+      if record.kind == "group" and record.made_by ~= "you" and #M.children(record) == 0 then
         floatterm.remove_tab(record.buf)
       end
     end
@@ -305,10 +306,17 @@ function M.pick_parent(buf)
     return
   end
   vim.cmd "redraw"
-  vim.ui.input({ prompt = "Put " .. floatterm.name(record) .. " under tab number (0 for none): " }, function(answer)
+  local prompt = "Put " .. floatterm.name(record) .. " under tab number (0 for none, n for a new group): "
+  vim.ui.input({ prompt = prompt }, function(answer)
     tabbar.show_numbers(nil)
     answer = vim.trim(answer or "")
     if answer == "" then
+      return
+    end
+    if answer == "n" then
+      vim.ui.input({ prompt = "New group name: " }, function(name)
+        M.new_group_for(buf, name)
+      end)
       return
     end
     local n = tonumber(answer)
@@ -323,6 +331,38 @@ function M.pick_parent(buf)
     end
     M.set_parent(buf, parent.buf)
   end)
+end
+
+-- Makes a group heading called `name` where the tab `buf` is, and puts the tab under it.
+-- The heading stays when empty. Returns the heading's buffer, or nil.
+function M.new_group_for(buf, name)
+  local floatterm = ft()
+  local record = floatterm.record(buf)
+  name = vim.trim(name or "")
+  if not record or name == "" then
+    return nil
+  end
+  local group = floatterm.new_group { label = name, cwd = record.cwd, before = buf, made_by = "you" }
+  -- Beside the tab's own siblings, not inside its parent's folder of children.
+  floatterm.update(group, { parent_uid = record.parent_uid or vim.NIL })
+  M.set_parent(buf, group)
+  return group
+end
+
+-- Removes a group heading; what was under it moves up a level (to the heading's
+-- parent, or to nothing). Returns true when it was removed.
+function M.delete_group(group_buf)
+  local floatterm = ft()
+  local record = floatterm.record(group_buf)
+  if not record or record.kind ~= "group" then
+    return false
+  end
+  for _, child in ipairs(M.children(record)) do
+    floatterm.update(child.buf, { parent_uid = record.parent_uid or vim.NIL })
+  end
+  floatterm.remove_tab(group_buf)
+  M.tidy()
+  return true
 end
 
 -- Folds or unfolds a parent's children. On a child, its parent's. Returns the record

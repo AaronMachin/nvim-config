@@ -178,10 +178,16 @@ function H.close_all_tabs()
   if not ft then
     return
   end
-  for _, record in ipairs(ft.tabs()) do
+  for _, record in ipairs(vim.list_slice(ft.tabs())) do
     pcall(vim.fn.jobstop, record.job)
   end
   vim.wait(3000, function()
+    -- A group you made stays when empty, so take those away by hand.
+    for _, record in ipairs(vim.list_slice(ft.tabs())) do
+      if record.kind == "group" and record.made_by == "you" then
+        ft.remove_tab(record.buf)
+      end
+    end
     return #ft.tabs() == 0
   end, 10)
   ft.hide()
