@@ -787,10 +787,11 @@ local function map_tab_keys(buf, modes)
   end
   -- Not Ctrl+Shift+m: Neovim reads that as Shift+Enter, which Claude needs for new lines.
   map("<C-S-x>", M.switch_mode, "terminal switch between docked and floating box")
-  -- Every tab with its number: type a number or search, Enter goes there.
-  map("<C-S-t>", function()
+  -- The palette (lua/floatterm/finder): tabs, closed sessions, actions and Ask Claude.
+  -- Ctrl+Option+p, where the terminal app sends Option as Alt (Ctrl+Alt+p on Linux).
+  map("<C-M-p>", function()
     require("floatterm.finder").open()
-  end, "terminal find a tab by number or search")
+  end, "terminal palette: tabs, closed sessions, actions, Ask Claude")
   -- This tab under another (or none), as g does in the tab bar. From the notes, the
   -- tab showing.
   map("<C-S-g>", function()

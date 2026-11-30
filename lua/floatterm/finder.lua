@@ -1,17 +1,23 @@
--- The tab finder: Ctrl+Shift+t lists every tab with its number, for going to one by
--- number or by searching.
+-- The palette: Ctrl+Opt+p, from a terminal tab or normal mode, lists everything you can
+-- go to or do from the floating terminal, one row each:
+--   - every open tab with its number ("23  🐳 Steward 13  · ~/folder"), Asks as A1, A2
+--   - every closed Claude session ("◇ title · closed 24 Nov  · ~/folder"), and every
+--     closed Ask ("✳ question · asked 3 days ago"), which Enter reopens
+--   - every action on the tab you were in when you opened it ("Action: Close tab    x"),
+--     with its direct key, so the palette also teaches the keys. The title names that
+--     tab ("actions apply to Steward 13", or "no tab" with the float hidden)
+--   - always last, a button: "✳ Ask Claude: “what you typed” (Ctrl+s)" starts an Ask
 --
 -- What you type is matched, best first, against:
---   1. the tab's number, when you type only digits (23 puts tab 23 first)
---   2. its name, label, folder, and Claude's summary title, summary and tags
---   3. what was said in it: every Claude tab's transcript is searched for your exact
---      words with ripgrep, a moment after you stop typing, and the line it matched shows
--- The last row is a button, "✳ Let Claude search for you" (or Ctrl+s): a small Claude
--- gets what you typed, each tab's number, name, folder and summary, and a read-only
--- search over the transcripts, so it can find a tab by what happened in it when you
--- don't remember the words. Its picks go to the top, each with why.
---
--- While the finder is open, the tab bar shows each tab's number. Enter goes to the tab.
+--   1. the tab's number or A number, when you type only that (23 or a2 puts it first)
+--   2. every word you typed: tabs' names, labels, folders and Claude's summary title,
+--      summary and tags; closed sessions' titles and folders; actions' names and the
+--      other words they're known by ("kill" finds Close tab)
+--   3. what was said: a moment after you stop typing, ripgrep searches the transcripts
+--      of open Claude tabs and closed sessions for your exact words, and the line it
+--      matched shows on the row
+-- With nothing typed: open tabs in bar order, then actions, then closed sessions, newest
+-- first. While the palette is open, the tab bar shows each tab's number.
 
 local M = {}
 
@@ -19,32 +25,14 @@ local api = vim.api
 
 -- How long after the last key the transcripts are searched.
 M.DEBOUNCE_MS = 250
--- Shorter than this, or only digits, and the transcripts aren't searched.
+-- Shorter than this, or only a number, and the transcripts aren't searched.
 local MIN_SEARCH = 3
-local CLAUDE_TIMEOUT_MS = 120000
 local SNIPPET = 50
 
-local INSTRUCTIONS = [[
-You help a developer find one of the tabs in their terminal. You're given what they typed and the list of tabs: each tab's number, name, folder, the title and summary of what its Claude session is about, and the path of its transcript (a JSONL file of the whole conversation). Find the tabs that fit what they typed. Names and summaries often aren't enough: search the transcripts with Grep, for their words and for other words the conversation would have used (they may say "the cookie thing" for a session that only said "SameSite"), and read around a match when you need to. Reply in the given schema with up to 5 tabs, best first, each with its number and why in at most 12 words ("asked about the dependabot vulnerability"). No tabs if nothing fits. UK English.]]
-
-local SCHEMA = {
-  type = "object",
-  properties = {
-    matches = {
-      type = "array",
-      maxItems = 5,
-      items = {
-        type = "object",
-        properties = {
-          number = { type = "integer" },
-          why = { type = "string" },
-        },
-        required = { "number", "why" },
-      },
-    },
-  },
-  required = { "matches" },
-}
+-- Where each kind of row sorts with nothing typed, and within each tier of matching.
+local KIND_BASE = { tab = 0, action = 10000, session = 20000 }
+local TIER = { empty = 100000, number = 200000, prefix = 300000, words = 400000, hit = 500000 }
+local BUTTON_SCORE = 1e9
 
 local function ft()
   return require "floatterm"
@@ -54,38 +42,162 @@ local function one_line(s)
   return vim.trim((type(s) == "string" and s or ""):gsub("%s+", " "))
 end
 
--- Claude's summary for `record`, normalised, or nil.
-local function dossier(record)
-  return require("floatterm.claude_notes").read_data(record)
+local function folder_of(cwd)
+  return type(cwd) == "string" and vim.fn.fnamemodify(cwd, ":~") or ""
 end
 
--- One entry per tab, numbered as the bar's 1-9 and <leader>o 1-9 number them.
-function M.entries()
-  local out = {}
-  for n, record in ipairs(ft().tabs()) do
-    local data = record.kind == "claude" and dossier(record) or nil
-    local name = ft().name(record)
-    local folder = record.cwd and vim.fn.fnamemodify(record.cwd, ":~") or ""
-    local entry = {
-      number = n,
-      record = record,
-      name = name,
-      folder = folder,
-      title = data and data.title or "",
-      transcript = record.kind == "claude" and type(record.transcript_path) == "string" and record.transcript_path
-        or nil,
-    }
-    entry.text = table.concat({
-      name,
-      type(record.label) == "string" and record.label or "",
-      record.cwd or "",
-      entry.title,
-      data and data.summary or "",
-      data and table.concat(data.hashtags, " ") or "",
-    }, " "):lower()
-    table.insert(out, entry)
+-- "24 Nov" for a time, without a leading zero (not every strftime knows %-d).
+local function short_date(time)
+  return tonumber(os.date("%d", time)) .. os.date(" %b", time)
+end
+
+-- "3 days ago" for how long ago `time` was.
+local function ago(time, now)
+  local seconds = math.max(0, (now or os.time()) - time)
+  local function plural(n, unit)
+    return n .. " " .. unit .. (n == 1 and "" or "s") .. " ago"
   end
-  return out
+  if seconds < 60 then
+    return "just now"
+  elseif seconds < 3600 then
+    return plural(math.floor(seconds / 60), "minute")
+  elseif seconds < 86400 then
+    return plural(math.floor(seconds / 3600), "hour")
+  end
+  return plural(math.floor(seconds / 86400), "day")
+end
+
+-- An open tab's row.
+local function tab_row(record, label, index)
+  local asks = require "floatterm.asks"
+  local data = record.kind == "claude" and require("floatterm.claude_notes").read_data(record) or nil
+  local name = one_line(ft().name(record))
+  local icon = asks.is_ask(record) and "🔎" or vim.trim(require("floatterm.emoji").glyph(record) or "")
+  local text = label .. "  " .. (icon ~= "" and (icon .. " ") or "") .. name
+  local folder = folder_of(record.cwd)
+  if folder ~= "" then
+    text = text .. "  · " .. folder
+  end
+  local words = table.concat({
+    name,
+    type(record.label) == "string" and record.label or "",
+    record.cwd or "",
+    data and data.title or "",
+    data and data.summary or "",
+    data and table.concat(data.hashtags or {}, " ") or "",
+  }, " ")
+  return {
+    kind = "tab",
+    label = label,
+    text = text,
+    index = index,
+    key = "tab:" .. label,
+    record = record,
+    transcript = record.kind == "claude" and type(record.transcript_path) == "string" and record.transcript_path or nil,
+    words = words:lower(),
+    run = function()
+      ft().focus_buf(record.buf)
+    end,
+  }
+end
+
+-- A closed session's row. `asked` is its entry in the Asks history, for a closed Ask.
+local function session_row(entry, index, asked)
+  local text
+  if entry.ask then
+    local title = one_line(asked and asked.title or entry.title)
+    text = "✳ " .. title .. " · asked " .. ago(asked and asked.asked_at or entry.mtime)
+  else
+    text = "◇ " .. one_line(entry.title) .. " · closed " .. short_date(entry.mtime)
+    local folder = folder_of(entry.cwd)
+    if folder ~= "" then
+      text = text .. "  · " .. folder
+    end
+  end
+  return {
+    kind = "session",
+    text = text,
+    index = index,
+    key = "session:" .. entry.id,
+    session = entry,
+    transcript = entry.path,
+    words = table.concat({ entry.title, asked and asked.title or "", entry.cwd or "" }, " "):lower(),
+    run = function()
+      local _, err = require("floatterm.sessions").reopen(entry)
+      if err then
+        vim.notify("floatterm: " .. err, vim.log.levels.WARN)
+      end
+    end,
+  }
+end
+
+-- An action's row.
+local function action_row(action, index)
+  return {
+    kind = "action",
+    text = "Action: " .. action.name .. (action.key and ("    " .. action.key) or ""),
+    index = index,
+    key = "action:" .. action.name,
+    action = action,
+    words = ("action: " .. action.name .. " " .. table.concat(action.words or {}, " ")):lower(),
+    run = function()
+      action.run()
+    end,
+  }
+end
+
+-- Every row for the palette opened on `target` (a tab's record, or nil): open tabs in
+-- bar order, actions on the target, closed sessions newest first, then the button.
+-- Each row is { kind = "tab"|"session"|"action"|"button", label, text, run, ... }:
+-- `label` is a tab's number ("23" or "A2"), `text` what the row shows, `words` what it
+-- matches, `transcript` the file ripgrep searches and `key` names it among the hits.
+-- `run(typed)` does it; only the button uses what was typed.
+function M.entries(target)
+  local rows = {}
+  local labels = require("floatterm.numbers").all()
+  local tabs = 0
+  for _, record in ipairs(ft().tabs()) do
+    local label = labels[record]
+    if label then
+      tabs = tabs + 1
+      table.insert(rows, tab_row(record, label, tabs))
+    end
+  end
+
+  local ask_action
+  local actions = 0
+  for _, action in ipairs(require("floatterm.actions").list(target)) do
+    -- The button does what "Ask Claude" does, so it isn't listed twice.
+    if action.name == "Ask Claude" then
+      ask_action = action
+    else
+      actions = actions + 1
+      table.insert(rows, action_row(action, actions))
+    end
+  end
+
+  local asked = {}
+  for _, entry in ipairs(require("floatterm.asks").history()) do
+    asked[entry.session_id] = entry
+  end
+  for i, entry in ipairs(require("floatterm.sessions").list()) do
+    table.insert(rows, session_row(entry, i, asked[entry.id]))
+  end
+
+  table.insert(rows, {
+    kind = "button",
+    text = "✳ Ask Claude (Ctrl+s)",
+    key = "button",
+    words = "",
+    run = function(typed)
+      if ask_action then
+        ask_action.run(typed)
+      else
+        require("floatterm.asks").start(typed, target)
+      end
+    end,
+  })
+  return rows
 end
 
 -- Every word of `prompt` (lowercase) is somewhere in `text`.
@@ -98,31 +210,37 @@ local function all_words(prompt, text)
   return true
 end
 
--- The finder's state while it's open: hits from the transcripts and from Claude.
-local session = nil
+-- A lowercase prompt that's only a tab number ("23") or an A number ("a2").
+local function is_number(prompt)
+  return prompt:match "^%d+$" ~= nil or prompt:match "^a%d+$" ~= nil
+end
 
--- How well `entry` matches `prompt`, lower is better, or nil for not at all.
-function M.score(entry, prompt, hits, picks)
+-- How well `row` matches `prompt`, lower is better, or nil for not at all. `hits` is
+-- { [row.key] = the line its transcript matched } for this prompt. The button always
+-- matches, last.
+function M.score(row, prompt, hits)
+  if row.kind == "button" then
+    return BUTTON_SCORE
+  end
   prompt = vim.trim(prompt:lower())
-  if picks and picks[entry.number] then
-    return picks[entry.number].rank
-  end
+  local place = (KIND_BASE[row.kind] or 0) + (row.index or 0)
   if prompt == "" then
-    return 100 + entry.number
+    return TIER.empty + place
   end
-  if prompt:match "^%d+$" then
-    if entry.number == tonumber(prompt) then
-      return 10
+  if row.label and is_number(prompt) then
+    local label = row.label:lower()
+    if label == prompt then
+      return TIER.number + place
     end
-    if tostring(entry.number):sub(1, #prompt) == prompt then
-      return 20 + entry.number
+    if label:sub(1, #prompt) == prompt then
+      return TIER.prefix + place
     end
   end
-  if all_words(prompt, entry.text) then
-    return 200 + entry.number
+  if all_words(prompt, row.words) then
+    return TIER.words + place
   end
-  if hits and hits[entry.number] then
-    return 400 + entry.number
+  if hits and hits[row.key] then
+    return TIER.hit + place
   end
   return nil
 end
@@ -137,15 +255,18 @@ local function clean_snippet(s)
   return vim.trim(s)
 end
 
--- Searches the transcripts of `entries` for `query` (as typed, any case), then calls
--- done({ [number] = the line it matched }). Returns the process, to kill it early.
-function M.search_transcripts(entries, query, done)
+-- Searches the transcripts in `paths_by_key` ({ [key] = path }) for `query` (as typed,
+-- any case), then calls done({ [key] = the line it matched }). Returns the process, to
+-- kill it early.
+function M.search_transcripts(paths_by_key, query, done)
   local by_path, paths = {}, {}
-  for _, entry in ipairs(entries) do
-    if entry.transcript and vim.uv.fs_stat(entry.transcript) then
-      by_path[entry.transcript] = by_path[entry.transcript] or {}
-      table.insert(by_path[entry.transcript], entry.number)
-      table.insert(paths, entry.transcript)
+  for key, path in pairs(paths_by_key) do
+    if vim.uv.fs_stat(path) then
+      if not by_path[path] then
+        by_path[path] = {}
+        table.insert(paths, path)
+      end
+      table.insert(by_path[path], key)
     end
   end
   if #paths == 0 or vim.fn.executable "rg" == 0 then
@@ -160,10 +281,10 @@ function M.search_transcripts(entries, query, done)
   local ok, process = pcall(vim.system, command, { text = true }, function(result)
     local hits = {}
     for line in (result.stdout or ""):gmatch "[^\n]+" do
-      for path, numbers in pairs(by_path) do
+      for path, keys in pairs(by_path) do
         if line:sub(1, #path + 1) == path .. ":" then
-          for _, n in ipairs(numbers) do
-            hits[n] = hits[n] or clean_snippet(line:sub(#path + 2))
+          for _, key in ipairs(keys) do
+            hits[key] = hits[key] or clean_snippet(line:sub(#path + 2))
           end
         end
       end
@@ -175,107 +296,23 @@ function M.search_transcripts(entries, query, done)
   return ok and process or nil
 end
 
--- The tab list as the small Claude reads it.
-local function tab_list(entries)
-  local lines = {}
-  for _, entry in ipairs(entries) do
-    local data = entry.record.kind == "claude" and dossier(entry.record) or nil
-    local parts = { "Tab " .. entry.number, "name: " .. one_line(entry.name), "folder: " .. entry.folder }
-    if data and data.title ~= "" then
-      table.insert(parts, "title: " .. data.title)
-    end
-    if data and data.summary ~= "" then
-      table.insert(parts, "summary: " .. one_line(data.summary))
-    end
-    if entry.transcript then
-      table.insert(parts, "transcript: " .. entry.transcript)
-    end
-    table.insert(lines, table.concat(parts, " | "))
-  end
-  return table.concat(lines, "\n")
-end
+-- The palette's state while it's open: its rows, target and transcript hits.
+local session = nil
 
--- Asks the small Claude for the tabs that fit `query`, then calls done(picks, err),
--- picks being { [number] = { rank, why } }. Returns the process.
-function M.ask_claude(entries, query, done)
-  if vim.fn.executable "claude" == 0 then
-    done(nil, "claude isn't on PATH")
+-- The tab showing when the palette opens, which actions apply to: nil with the float
+-- hidden, so an action never lands on a tab you can't see.
+local function current_target()
+  if not ft().is_open() then
     return nil
   end
-  local projects = vim.fn.expand "~/.claude/projects"
-  local command = {
-    "claude",
-    "-p",
-    "Find the tabs that fit what I typed: " .. query,
-    "--model",
-    "haiku",
-    "--system-prompt",
-    INSTRUCTIONS,
-    "--tools",
-    "Grep,Read",
-    "--allowedTools",
-    "Grep,Read",
-    "--add-dir",
-    projects,
-    "--safe-mode",
-    "--no-session-persistence",
-    "--output-format",
-    "json",
-    "--json-schema",
-    vim.json.encode(SCHEMA),
-  }
-  local ok, process = pcall(vim.system, command, {
-    cwd = vim.uv.fs_stat(projects) and projects or vim.uv.cwd(),
-    stdin = "Tabs:\n" .. tab_list(entries),
-    text = true,
-    timeout = CLAUDE_TIMEOUT_MS,
-    env = { FLOATTERM_TAB_ID = "" },
-  }, function(result)
-    local decoded, out = pcall(vim.json.decode, result.stdout or "")
-    vim.schedule(function()
-      if result.code ~= 0 or not decoded or type(out) ~= "table" or type(out.structured_output) ~= "table" then
-        return done(nil, "Claude couldn't search")
-      end
-      local picks, valid = {}, {}
-      for _, entry in ipairs(entries) do
-        valid[entry.number] = true
-      end
-      for i, match in ipairs(out.structured_output.matches or {}) do
-        local n = tonumber(match.number)
-        if n and valid[n] and not picks[n] then
-          picks[n] = { rank = i, why = one_line(match.why) }
-        end
-      end
-      done(picks)
-    end)
-  end)
-  if not ok then
-    done(nil, "couldn't start claude")
-    return nil
-  end
-  return process
-end
-
-local BUTTON = { button = true, number = math.huge }
-
--- The button row's text for the current state.
-local function button_text(state, prompt)
-  if state.asking then
-    return "✳ Claude is searching for “" .. state.asking .. "”…"
-  end
-  if state.failed then
-    return "✳ " .. state.failed .. " · Enter or Ctrl+s to try again"
-  end
-  if state.picks_for and state.picks_for == vim.trim(prompt) and vim.tbl_isempty(state.picks) then
-    return "✳ Claude found nothing for “" .. state.picks_for .. "”"
-  end
-  return "✳ Let Claude search for you (Ctrl+s)"
+  local buf = ft().current_buf()
+  return buf and ft().record(buf) or nil
 end
 
 function M.open()
   local ok = pcall(require, "telescope")
   if not ok then
-    vim.notify("floatterm: the tab finder needs telescope", vim.log.levels.WARN)
+    vim.notify("floatterm: the palette needs telescope", vim.log.levels.WARN)
     return
   end
   local pickers = require "telescope.pickers"
@@ -284,17 +321,21 @@ function M.open()
   local actions = require "telescope.actions"
   local action_state = require "telescope.actions.state"
 
-  local entries = M.entries()
-  local state = { hits = {}, hits_for = nil, picks = {}, picks_for = nil }
+  local target = current_target()
+  local rows = M.entries(target)
+  local state = { rows = rows, target = target, hits = {}, hits_for = nil }
   session = state
 
-  -- The bar numbers every tab while the finder is open.
-  local numbers = {}
-  for _, entry in ipairs(entries) do
-    numbers[entry.record] = entry.number
+  local paths = {}
+  for _, row in ipairs(rows) do
+    if row.transcript then
+      paths[row.key] = row.transcript
+    end
   end
+
+  -- The bar numbers every tab while the palette is open.
   pcall(function()
-    require("floatterm.tabbar").show_numbers(numbers)
+    require("floatterm.tabbar").show_numbers(require("floatterm.numbers").all())
   end)
 
   local function prompt_now(prompt_bufnr)
@@ -302,32 +343,23 @@ function M.open()
   end
 
   local function display(item)
-    local entry = item.value
-    if entry.button then
-      return button_text(state, state.prompt or "")
+    local row = item.value
+    local typed = vim.trim(state.prompt or "")
+    if row.kind == "button" then
+      return typed == "" and row.text or ("✳ Ask Claude: “" .. typed .. "” (Ctrl+s)")
     end
-    local text = ("%3d  %s"):format(entry.number, one_line(entry.name))
-    if entry.folder ~= "" then
-      text = text .. "  · " .. entry.folder
+    local hit = state.hits_for == typed and state.hits[row.key] or nil
+    if hit and not all_words(typed:lower(), row.words) then
+      return row.text .. "  “" .. hit .. "”"
     end
-    local pick = state.picks[entry.number]
-    if pick then
-      return text .. "  ✳ " .. pick.why
-    end
-    local hit = state.hits[entry.number]
-    local prompt = vim.trim((state.prompt or ""):lower())
-    if hit and not (prompt ~= "" and all_words(prompt, entry.text)) then
-      return text .. "  “" .. hit .. "”"
-    end
-    return text
+    return row.text
   end
 
   local function make_finder()
-    local results = vim.list_extend({ unpack(entries) }, { BUTTON })
     return finders.new_table {
-      results = results,
-      entry_maker = function(entry)
-        return { value = entry, ordinal = entry.button and "" or entry.text, display = display }
+      results = rows,
+      entry_maker = function(row)
+        return { value = row, ordinal = row.words, display = display }
       end,
     }
   end
@@ -335,19 +367,14 @@ function M.open()
   local sorter = sorters.Sorter:new {
     scoring_function = function(_, prompt, _, item)
       state.prompt = prompt
-      local entry = item.value
-      if entry.button then
-        return 10000
-      end
       local hits = state.hits_for == vim.trim(prompt) and state.hits or nil
-      local picks = state.picks_for == vim.trim(prompt) and state.picks or nil
-      return M.score(entry, prompt, hits, picks) or -1
+      return M.score(item.value, prompt, hits) or -1
     end,
   }
 
   local picker
   local timer = vim.uv.new_timer()
-  local process = { rg = nil, claude = nil }
+  local process = nil
 
   local function refresh()
     if picker and api.nvim_buf_is_valid(picker.prompt_bufnr) then
@@ -355,38 +382,17 @@ function M.open()
     end
   end
 
-  local function ask(prompt_bufnr)
-    local query = vim.trim(prompt_now(prompt_bufnr))
-    if query == "" or state.asking then
-      return
-    end
-    state.asking, state.failed = query, nil
-    refresh()
-    process.claude = M.ask_claude(entries, query, function(picks, err)
-      if session ~= state then
-        return
-      end
-      state.asking = nil
-      if not picks then
-        state.failed = err
-      else
-        state.picks, state.picks_for = picks, query
-      end
-      refresh()
-    end)
-  end
-
   local function search(prompt_bufnr)
     local query = vim.trim(prompt_now(prompt_bufnr))
-    if #query < MIN_SEARCH or query:match "^%d+$" or query == state.hits_for then
+    if #query < MIN_SEARCH or is_number(query:lower()) or query == state.hits_for then
       return
     end
-    if process.rg then
+    if process then
       pcall(function()
-        process.rg:kill(15)
+        process:kill(15)
       end)
     end
-    process.rg = M.search_transcripts(entries, query, function(hits)
+    process = M.search_transcripts(paths, query, function(hits)
       if session ~= state or not api.nvim_buf_is_valid(prompt_bufnr) then
         return
       end
@@ -400,9 +406,19 @@ function M.open()
     end)
   end
 
+  -- Closes the palette, then does `row` with what was typed.
+  local function choose(prompt_bufnr, row)
+    local typed = vim.trim(prompt_now(prompt_bufnr))
+    actions.close(prompt_bufnr)
+    if row then
+      row.run(typed)
+    end
+  end
+
+  local target_name = target and one_line(ft().name(target)) or "no tab"
   picker = pickers.new({}, {
-    prompt_title = "Go to tab · a number, or search",
-    results_title = "Tabs",
+    prompt_title = "Go to tab · actions apply to " .. target_name,
+    results_title = "Tabs, actions and closed sessions",
     finder = make_finder(),
     sorter = sorter,
     sorting_strategy = "ascending",
@@ -410,16 +426,10 @@ function M.open()
     attach_mappings = function(prompt_bufnr, map)
       actions.select_default:replace(function()
         local selected = action_state.get_selected_entry()
-        if selected and selected.value.button then
-          return ask(prompt_bufnr)
-        end
-        actions.close(prompt_bufnr)
-        if selected then
-          ft().focus_buf(selected.value.record.buf)
-        end
+        choose(prompt_bufnr, selected and selected.value)
       end)
       map({ "i", "n" }, "<C-s>", function()
-        ask(prompt_bufnr)
+        choose(prompt_bufnr, rows[#rows])
       end)
       api.nvim_create_autocmd("TextChangedI", {
         buffer = prompt_bufnr,
@@ -444,9 +454,9 @@ function M.open()
           if not timer:is_closing() then
             timer:close()
           end
-          for _, p in pairs(process) do
+          if process then
             pcall(function()
-              p:kill(15)
+              process:kill(15)
             end)
           end
           if session == state then
@@ -463,7 +473,7 @@ function M.open()
   picker:find()
 end
 
--- The open finder's state, for tests.
+-- The open palette's state, for tests.
 function M.session()
   return session
 end

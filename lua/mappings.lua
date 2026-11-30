@@ -100,10 +100,10 @@ pcall(function()
 end)
 
 -- the floating terminal's tab bar, Claude bookmark and settings page
--- The tab finder from anywhere, as Ctrl+Shift+t does inside a terminal tab.
-vim.keymap.set("n", "<C-S-t>", function()
+-- The palette from anywhere, as Ctrl+Opt+p does inside a terminal tab.
+vim.keymap.set("n", "<C-M-p>", function()
   require("floatterm.finder").open()
-end, { desc = "terminal find a tab by number or search" })
+end, { desc = "terminal palette: tabs, closed sessions, actions, Ask Claude" })
 require("floatterm.tabbar").setup()
 require("floatterm.bookmark").setup()
 require("floatterm.asks").setup()
