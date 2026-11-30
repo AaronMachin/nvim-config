@@ -208,8 +208,8 @@
 Design: "Filters (d423 to d425)" in the spec.
 
 **Files:**
-- Modify: `lua/floatterm/decisions.lua` (list every decision, not just counts), `lua/floatterm/finder.lua` (filters, decision rows, preview), `README.md`, `tests/README.md`
-- Test: `tests/decisions_spec.lua`, `tests/finder_spec.lua`
+- Modify: `lua/floatterm/decisions.lua` (list every decision, not just counts), `lua/floatterm/finder.lua` (filters, decision rows, preview), `lua/floatterm/asks.lua` (the Ask searches decisions too), `README.md`, `tests/README.md`
+- Test: `tests/decisions_spec.lua`, `tests/finder_spec.lua`, `tests/asks_spec.lua`
 
 **Interfaces:**
 - Consumes: `decisions.root` (field, already there), `sessions.list()`, `sessions.reopen(entry)`, `numbers.label(record)`, `ft.tabs()` (a tab's `session_id`).
@@ -224,7 +224,8 @@ Design: "Filters (d423 to d425)" in the spec.
   - `it("shows a decision in the preview, with its answer ticked")`: select d306's row; the preview buffer contains its scenario, its options and `✓` on the chosen one, and its session.
   - `it("goes to the tab a decision's session is in, or reopens it")`: decision with `session = "s1"` and a tab whose `session_id == "s1"` → Enter focuses that tab; with no such tab and a closed session `s1` in a fixture `sessions.root` → `sessions.reopen` is called with it (stub); with neither → notified "session for d<n> isn't open or saved".
   - `it("says which tab a decision's session is in on its row")`: row text has `· tab 16` style (from `numbers.label`) or `· closed`.
-- [ ] **Step 2: Run** `make test FILE=tests/decisions_spec.lua` and `make test FILE=tests/finder_spec.lua`; expect the new tests to fail.
+  - `asks_spec`: `it("tells an Ask where decisions are and lets it read them")`: `asks.prompt_for("q", nil)` mentions `~/.claude/decisions` (expanded), that each `d<n>.json` holds the title, scenario, options, answer and the session it came from, and that vague questions like "I made a decision about X" should be answered by searching them; the recorded argv has `--add-dir` followed by the decisions folder as well as the projects folder.
+- [ ] **Step 2: Run** `make test FILE=tests/decisions_spec.lua`, `make test FILE=tests/finder_spec.lua` and `make test FILE=tests/asks_spec.lua`; expect the new tests to fail.
 - [ ] **Step 3: Implement.** Filter chips on the line under the title (Telescope `results_title` or prompt title, whichever shows reliably), keys `<M-t>`, `<M-s>`, `<M-d>` in insert and normal mode of the prompt, refreshing the finder with the prompt kept. Decision rows score by the same words rule as other rows over id, title, group and scenario, and by transcript ripgrep not at all. Preview via a Telescope previewer that shows nothing for non-decision rows. README: the filters, their keys, the decision rows and Enter.
 - [ ] **Step 4: Run** both specs, then `make test`; expect PASS apart from known flaky `remote_spec`.
 - [ ] **Step 5: Commit** "Filter the palette by tabs, sessions and decisions, with Alt+t, Alt+s and Alt+d" and push.

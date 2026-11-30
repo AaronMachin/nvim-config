@@ -64,6 +64,7 @@ Three filters at the top of the palette, shown as chips with their keys: `Tabs �
 - **Tabs** covers open tabs, Asks and the Action rows. **Sessions** covers closed sessions and closed Asks. The Ask Claude button is always there.
 - **Decisions** lists every decision file under `~/.claude/decisions/<repo>/d<n>.json` except test-replay folders (about 1,190 today): ones still waiting on you (state open or live, in the needs-you section) first, then the rest, newest first in each. A row reads `● d178 Sandbox client: its tokens act as root … · tab 16` (`●` waiting, `✓` answered), naming the tab its session is in, or `closed` when that session isn't open. Typing matches its id, title, group and scenario.
 - **Preview.** While a decision row is selected, the palette shows the whole decision beside the list: title, group, state, scenario, options with the chosen one ticked, and the session it came from.
+- **Asks search them too.** An Ask's instructions say decisions are under `~/.claude/decisions/<repo>/d<n>.json`, each with its title, scenario, options, answer and the session it came from, and that a vague question ("I made a decision about the size budget, what was it?") is answered by searching them. The Ask gets `--add-dir` on that folder so reading them doesn't ask each time.
 - **Enter** goes to the tab its session (`session` in the file) is in, or reopens that session from closed sessions if it isn't open, as Enter on a closed session does. A decision whose session can't be found says so.
 
 ### Actions
