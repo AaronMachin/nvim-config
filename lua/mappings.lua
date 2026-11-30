@@ -100,6 +100,10 @@ pcall(function()
 end)
 
 -- the floating terminal's tab bar, Claude bookmark and settings page
+-- The tab finder from anywhere, as Ctrl+Shift+t does inside a terminal tab.
+vim.keymap.set("n", "<C-S-t>", function()
+  require("floatterm.finder").open()
+end, { desc = "terminal find a tab by number or search" })
 require("floatterm.tabbar").setup()
 require("floatterm.bookmark").setup()
 require("floatterm.config_page").setup()
