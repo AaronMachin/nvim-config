@@ -229,3 +229,29 @@ Design: "Filters (d423 to d425)" in the spec.
 - [ ] **Step 3: Implement.** Filter chips on the line under the title (Telescope `results_title` or prompt title, whichever shows reliably), keys `<M-t>`, `<M-s>`, `<M-d>` in insert and normal mode of the prompt, refreshing the finder with the prompt kept. Decision rows score by the same words rule as other rows over id, title, group and scenario, and by transcript ripgrep not at all. Preview via a Telescope previewer that shows nothing for non-decision rows. README: the filters, their keys, the decision rows and Enter.
 - [ ] **Step 4: Run** both specs, then `make test`; expect PASS apart from known flaky `remote_spec`.
 - [ ] **Step 5: Commit** "Filter the palette by tabs, sessions and decisions, with Alt+t, Alt+s and Alt+d" and push.
+
+### Task 9: Asks offer the tab, unread Asks stay in view, groups open the bar (d426)
+
+**Files:**
+- Modify: `lua/floatterm/remote.lua` (a tab offer beside the file offer), `lua/floatterm/asks.lua` (system prompt; unread tracking), `lua/floatterm/groups.lua` and/or `lua/floatterm/tabbar.lua` (unread Asks shown while Asks is folded; entering the bar on a given heading), `lua/floatterm/numbers.lua` (the Asks heading is "A"), `lua/floatterm/finder.lua` (Enter on a group), `claude/skills/floatterm/SKILL.md`, `README.md`
+- Create: `bin/floatterm-offer-tab`
+- Test: `tests/remote_spec.lua`, `tests/asks_spec.lua`, `tests/tabbar_spec.lua`, `tests/numbers_spec.lua`, `tests/finder_spec.lua`
+
+**Interfaces:**
+- Produces:
+  - `remote.offer_tab(tab_id, target) -> offer id|""`: `target` is an open tab's uid or a closed session's id. Queued and shown like `remote.offer` (pop-up on the offering tab when you're in it, a marker in the bar until then), with choices by what the target is: open tab `g  Go to tab <number> (<name>)`; closed session `o  Open as a tab` (via `sessions.reopen`); always `Esc  Stay here`. Result strings "went", "opened", "stayed", read with `remote.result(id)`. A target that's neither gives "" and the script says so.
+  - `bin/floatterm-offer-tab <uid|session-id>`: same shape as `bin/floatterm-offer` (watchdog, waits up to 10 s, prints the result or "still waiting").
+  - `numbers.label(asks heading) -> "A"`; `numbers.find("a")` finds it.
+  - `record.ask_seen_at`: set whenever an Ask is on screen; an Ask is unread while `ask_answered_at > (ask_seen_at or 0)`.
+  - `tabbar.enter_at(record)`: moves into the bar with that row selected (unfolding Asks when it's the Asks heading, as selecting it does now).
+
+- [ ] **Step 1: Write the failing tests:**
+  - `remote_spec`: `it("offers a tab from an Ask, and goes there with g")` (pop-up lines include `Go to tab` with the number and name, `Esc` and `Stay here`; g focuses the tab; result "went"); `it("offers a closed session as a tab, and opens it with o")` (stub `sessions.reopen`; result "opened"); `it("stays with Esc")` (result "stayed"); `it("refuses a target that's no tab or session")`; the script test runs `bin/floatterm-offer-tab` like the floatterm-offer one.
+  - `asks_spec`: `it("tells an Ask to offer the tab its answer points at")`: `prompt_for` mentions `floatterm-offer-tab` with the repo path, uid for open tabs and session id for closed ones, and to run it without asking first.
+  - `tabbar_spec`: `it("keeps an unread Ask in view while Asks is folded, and folds it once you've looked")`: two Asks, Asks folded, one with `ask_answered_at` later than `ask_seen_at`; the bar shows the heading and that Ask only; showing that Ask then focusing another tab folds it away.
+  - `numbers_spec`: `it("numbers the Asks heading A")`.
+  - `finder_spec`: `it("goes into the tab bar on a group you pick")`: Enter on a group row (and typing its number then Enter) leaves the bar window current with that heading selected; typing `a` puts the Asks heading first.
+- [ ] **Step 2: Run** those spec files; expect the new tests to fail.
+- [ ] **Step 3: Implement.** Pop-up keys shown on its lines (CLAUDE.md: keys shown where they're used). The Ask's prompt: when the answer names a tab or a session, run `<repo>/bin/floatterm-offer-tab <uid or session id>` straight away, once per target, at most 3. Keep `floatterm-goto` for when A says "take me there". The floatterm skill gets a line on `floatterm-offer-tab`. README lines for the tab offer, unread Asks, group numbers and the A heading.
+- [ ] **Step 4: Run** the specs, then `make test`; expect PASS apart from known flaky `remote_spec`/`restore_spec` one-offs.
+- [ ] **Step 5: Commit** "Asks offer the tab they found, unread Asks stay in view, and groups open the bar" and push.
