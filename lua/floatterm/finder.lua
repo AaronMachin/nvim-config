@@ -438,10 +438,17 @@ function M.search_transcripts(paths_by_key, query, done)
     return nil
   end
   local pattern = (".{0,%d}%s.{0,%d}"):format(SNIPPET, escape_regex(query), SNIPPET)
-  local command = vim.list_extend(
-    { "rg", "--ignore-case", "--only-matching", "--max-count", "1", "--with-filename", "--no-line-number", "--", pattern },
-    paths
-  )
+  local command = vim.list_extend({
+    "rg",
+    "--ignore-case",
+    "--only-matching",
+    "--max-count",
+    "1",
+    "--with-filename",
+    "--no-line-number",
+    "--",
+    pattern,
+  }, paths)
   local ok, process = pcall(vim.system, command, { text = true }, function(result)
     local hits = {}
     for line in (result.stdout or ""):gmatch "[^\n]+" do
@@ -476,6 +483,69 @@ local function current_target()
   end
   local buf = ft().current_buf()
   return buf and ft().record(buf) or nil
+end
+
+-- The biggest part of the screen (`columns` wide, `lines` tall) left of, right of,
+-- above or below `taken` ({ row, col, width, height }, 0-based), as the same shape, or
+-- nil when nothing is taken. The palette goes there so it doesn't cover the tab bar.
+function M.free_area(taken, columns, lines)
+  if not taken then
+    return nil
+  end
+  local right = taken.col + taken.width
+  local bottom = taken.row + taken.height
+  local areas = {
+    { row = 0, col = 0, width = taken.col, height = lines },
+    { row = 0, col = right, width = columns - right, height = lines },
+    { row = 0, col = 0, width = columns, height = taken.row },
+    { row = bottom, col = 0, width = columns, height = lines - bottom },
+  }
+  local function size(a)
+    return math.max(a.width, 0) * math.max(a.height, 0)
+  end
+  table.sort(areas, function(a, b)
+    return size(a) > size(b)
+  end)
+  return size(areas[1]) > 0 and areas[1] or nil
+end
+
+-- The screen the tab bar and its summary box take, borders included, or nil when the
+-- bar isn't showing.
+local function bar_area()
+  local tabbar = require "floatterm.tabbar"
+  local area
+  for _, win in ipairs { tabbar.window() or false, tabbar.summary_window() or false } do
+    if win and api.nvim_win_is_valid(win) then
+      local pos = api.nvim_win_get_position(win)
+      -- One cell each side for the border.
+      local top, left = pos[1] - 1, pos[2] - 1
+      local bottom = pos[1] + api.nvim_win_get_height(win) + 1
+      local right = pos[2] + api.nvim_win_get_width(win) + 1
+      if area then
+        top, left = math.min(top, area.row), math.min(left, area.col)
+        bottom, right = math.max(bottom, area.row + area.height), math.max(right, area.col + area.width)
+      end
+      area = { row = top, col = left, width = right - left, height = bottom - top }
+    end
+  end
+  return area
+end
+
+-- The picker's usual layout, fitted into the free area beside the tab bar.
+local function palette_layout(picker, columns, lines)
+  local strategy = require("telescope.pickers.layout_strategies")[picker.layout_strategy]
+  local free = M.free_area(bar_area(), columns, lines)
+  if not free then
+    return strategy(picker, columns, lines)
+  end
+  local layout = strategy(picker, free.width, free.height)
+  for _, part in pairs(layout) do
+    if type(part) == "table" then
+      part.col = part.col and part.col + free.col
+      part.line = part.line and part.line + free.row
+    end
+  end
+  return layout
 end
 
 function M.open()
@@ -649,6 +719,7 @@ function M.open()
     sorter = sorter,
     previewer = previewer,
     sorting_strategy = "ascending",
+    get_window_options = palette_layout,
     layout_config = { prompt_position = "top" },
     attach_mappings = function(prompt_bufnr, map)
       actions.select_default:replace(function()

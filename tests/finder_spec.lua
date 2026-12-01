@@ -307,6 +307,43 @@ describe("palette", function()
     end, "the palette didn't close")
   end)
 
+  it("picks the biggest space beside what the bar takes, or none without a bar", function()
+    assert.is_nil(finder.free_area(nil, 200, 50))
+    -- A bar down the left: the palette goes to its right.
+    assert.same(
+      { row = 0, col = 40, width = 160, height = 50 },
+      finder.free_area({ row = 0, col = 0, width = 40, height = 50 }, 200, 50)
+    )
+    -- A bar along the top: the palette goes below it.
+    assert.same(
+      { row = 4, col = 0, width = 200, height = 46 },
+      finder.free_area({ row = 0, col = 0, width = 200, height = 4 }, 200, 50)
+    )
+  end)
+
+  it("doesn't cover the tab bar", function()
+    local tabbar = require "floatterm.tabbar"
+    tabbar.setup()
+    H.sleep_tab { label = "one" }
+    H.sleep_tab { label = "two" }
+    H.wait(2000, function()
+      return tabbar.window() ~= nil
+    end, "the bar didn't show")
+    open_palette()
+    local bar = tabbar.window()
+    local bar_pos = api.nvim_win_get_position(bar)
+    local bar_right = bar_pos[2] + api.nvim_win_get_width(bar)
+    local bar_bottom = bar_pos[1] + api.nvim_win_get_height(bar)
+    for _, part in ipairs { "prompt", "results" } do
+      local win = picker_now().layout[part].winid
+      local pos = api.nvim_win_get_position(win)
+      local beside = pos[2] >= bar_right or pos[2] + api.nvim_win_get_width(win) <= bar_pos[2]
+      local apart = pos[1] >= bar_bottom or pos[1] + api.nvim_win_get_height(win) <= bar_pos[1]
+      assert.truthy(beside or apart, part .. " covers the bar")
+    end
+    press "<Esc><Esc>"
+  end)
+
   it("names the tab actions apply to in its title, or none", function()
     local picker_title = function()
       return require("telescope.actions.state").get_current_picker(api.nvim_get_current_buf()).prompt_title
