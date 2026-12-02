@@ -48,7 +48,13 @@ local function restore_in(project, dir, before, opts)
     end
     io.stdout:write(vim.json.encode(out))
   ]]
-  local out, result = H.child(project, code, { floatterm_tabs_dir = dir, floatterm_restore_headless = true }, nil, opts)
+  local out, result = H.child(
+    project,
+    code,
+    { floatterm_tabs_dir = dir, floatterm_restore_headless = true, floatterm_restore_stagger_ms = 0 },
+    nil,
+    opts
+  )
   local ok, decoded = pcall(vim.json.decode, out)
   assert(ok, "child nvim said: " .. out .. (result.stderr or ""))
   return decoded
@@ -127,6 +133,63 @@ describe("restore", function()
     local out = restore_in(project, dir)
     assert.equals(1, #out.tabs)
     assert.is_nil(H.read(claude_log):find("--resume", 1, true))
+  end)
+
+  it("starts Claude tabs one at a time in their saved order, saving only once all are back", function()
+    local transcripts = H.tmpdir "t"
+    local function claude(label, id)
+      local path = H.write(transcripts .. "/" .. id .. ".jsonl", "{}\n")
+      return { kind = "claude", cwd = project, label = label, session_id = id, transcript_path = path }
+    end
+    local set_file = write_set(dir, project, "a", {
+      saved_at = 1,
+      tabs = {
+        { kind = "shell", cwd = project, label = "one" },
+        claude("two", "s2"),
+        { kind = "shell", cwd = project, label = "three" },
+        claude("four", "s4"),
+        claude("five", "s5"),
+      },
+    })
+    local before = H.read(set_file)
+    local out, result = H.child(
+      project,
+      ([[
+      local r = require "floatterm.restore"
+      local function labels()
+        local l = {}
+        for _, t in ipairs(require("floatterm").tabs()) do table.insert(l, t.label) end
+        return l
+      end
+      r.setup()
+      r.restore()
+      local out = { first = labels(), first_done = r.state().done, restoring_between = r.restoring() }
+      vim.wait(100, function() return false end, 20)
+      out.saved_mid = io.open(%q):read "*a"
+      vim.wait(2500, function() return r.state().done end, 20)
+      out.all, out.done = labels(), r.state().done
+      vim.wait(300, function() return false end, 20)
+      out.saved_after = vim.json.decode(io.open(r.state().dir .. "/a.json"):read "*a")
+      io.stdout:write(vim.json.encode(out))
+    ]]):format(set_file),
+      { floatterm_tabs_dir = dir, floatterm_restore_headless = true, floatterm_restore_stagger_ms = 400 }
+    )
+    local ok, got = pcall(vim.json.decode, out)
+    assert(ok, "child nvim said: " .. out .. (result.stderr or ""))
+    -- The shell before the first Claude and that Claude open at once; the shell after
+    -- it waits its turn so the order stays as saved.
+    assert.same({ "one", "two" }, got.first)
+    assert.is_false(got.first_done)
+    -- Between starts, a tab you open counts as new (its notes follow the setting).
+    assert.is_false(got.restoring_between)
+    -- Nothing is saved while tabs are still waiting, so quitting now loses none.
+    assert.equals(before, got.saved_mid)
+    assert.same({ "one", "two", "three", "four", "five" }, got.all)
+    assert.is_true(got.done)
+    assert.equals(5, #got.saved_after.tabs)
+    local log = H.read(claude_log)
+    assert.truthy(log:find("--resume s2", 1, true) < log:find("--resume s4", 1, true))
+    assert.truthy(log:find("--resume s4", 1, true) < log:find("--resume s5", 1, true))
   end)
 
   it("keeps a Claude tab whose folder is gone for one more try, then gives up", function()
@@ -289,7 +352,7 @@ describe("restore", function()
         vim.wait(1500, function() return false end, 20)
         io.stdout:write(r.state().current or "none")
       ]]):format(delay, go),
-        { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
+        { floatterm_tabs_dir = dir, floatterm_restore_headless = true, floatterm_restore_stagger_ms = 0 }
       )
     end
     local first, second = racer(100), racer(700)
@@ -385,7 +448,7 @@ describe("restore", function()
         end, 50)
         io.stdout:write(r.state().current or "")
       ]],
-        { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
+        { floatterm_tabs_dir = dir, floatterm_restore_headless = true, floatterm_restore_stagger_ms = 0 }
       )
       assert.is_true(out ~= "")
       local set = sets_in(dir, project)[out]
@@ -416,7 +479,7 @@ describe("restore", function()
         r.save()
         io.stdout:write(r.state().current or "")
       ]],
-        { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
+        { floatterm_tabs_dir = dir, floatterm_restore_headless = true, floatterm_restore_stagger_ms = 0 }
       )
       local tab = sets_in(dir, project)[out].tabs[1]
       assert.equals("claude", tab.kind)
@@ -436,7 +499,7 @@ describe("restore", function()
         r.setup()
         r.restore()
       ]],
-        { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
+        { floatterm_tabs_dir = dir, floatterm_restore_headless = true, floatterm_restore_stagger_ms = 0 }
       )
       assert.equals(0, vim.tbl_count(sets_in(dir, project)))
     end)
@@ -461,7 +524,7 @@ describe("restore", function()
         local quit = (vim.uv.hrtime() - start) / 1e6
         io.stdout:write(vim.json.encode { periodic = periodic, quit = quit, asked = tabbar.ps_runs - runs })
       ]],
-        { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
+        { floatterm_tabs_dir = dir, floatterm_restore_headless = true, floatterm_restore_stagger_ms = 0 }
       )
       local times = vim.json.decode(out)
       assert.is_true(times.periodic < 200, "periodic save took " .. times.periodic .. "ms")
@@ -482,7 +545,7 @@ describe("restore", function()
         r.restore()
         io.stdout:write(tostring(#require("floatterm").tabs()))
       ]],
-        { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
+        { floatterm_tabs_dir = dir, floatterm_restore_headless = true, floatterm_restore_stagger_ms = 0 }
       )
       assert.equals("0", out)
     end)
@@ -507,7 +570,7 @@ describe("restore", function()
           r.restore()
           io.stdout:write(tostring(#require("floatterm").tabs()))
         ]],
-          { floatterm_tabs_dir = dir, floatterm_restore_headless = true },
+          { floatterm_tabs_dir = dir, floatterm_restore_headless = true, floatterm_restore_stagger_ms = 0 },
           nil,
           case
         )
@@ -544,7 +607,7 @@ describe("restore", function()
       end
       io.stdout:write(vim.json.encode(tabs))
     ]],
-      { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
+      { floatterm_tabs_dir = dir, floatterm_restore_headless = true, floatterm_restore_stagger_ms = 0 }
     )
     local ok, tabs = pcall(vim.json.decode, out)
     assert(ok, out)
@@ -590,7 +653,7 @@ describe("restore", function()
         ask_kept = t.ask_kept,
         parent_uid = t.parent_uid })
     ]],
-      { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
+      { floatterm_tabs_dir = dir, floatterm_restore_headless = true, floatterm_restore_stagger_ms = 0 }
     )
     local ok, tab = pcall(vim.json.decode, out)
     assert(ok, out)
@@ -639,7 +702,7 @@ describe("restore", function()
       r.restore()
       vim.wait(5000, function() return (vim.uv.fs_stat(%q) or { size = 0 }).size > 0 end, 20)
     ]]):format(claude_log),
-      { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
+      { floatterm_tabs_dir = dir, floatterm_restore_headless = true, floatterm_restore_stagger_ms = 0 }
     )
     local args = H.read(claude_log)
     assert.truthy(args:find("--resume s8 --append-system-prompt", 1, true))
@@ -681,7 +744,7 @@ describe("restore", function()
       end
       io.stdout:write(vim.json.encode(uids))
     ]]):format(claude_log),
-      { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
+      { floatterm_tabs_dir = dir, floatterm_restore_headless = true, floatterm_restore_stagger_ms = 0 }
     )
     local args = H.read(claude_log)
     assert.truthy(args:find("zebra-shell", 1, true), args)
@@ -724,7 +787,7 @@ describe("restore", function()
       end
       io.stdout:write(vim.json.encode(tabs))
     ]],
-      { floatterm_tabs_dir = dir, floatterm_restore_headless = true }
+      { floatterm_tabs_dir = dir, floatterm_restore_headless = true, floatterm_restore_stagger_ms = 0 }
     )
     local ok, tabs = pcall(vim.json.decode, out)
     assert(ok, out)

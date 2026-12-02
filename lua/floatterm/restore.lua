@@ -65,10 +65,18 @@ local LOCK_GRACE = 3
 -- A claim on replacing a crashed nvim's lock older than this was left by an nvim that
 -- crashed while making it.
 local CLAIM_GRACE = 10
+-- Claude tabs are started one at a time, this far apart, so opening nvim on a set with
+-- dozens of them doesn't start dozens of Claudes at once (nvim lagged while they all
+-- drew). Shells and group headings in between open straight away. A field so tests can
+-- set it, through vim.g.floatterm_restore_stagger_ms; 0 starts them all at once.
+M.STAGGER_MS = vim.g.floatterm_restore_stagger_ms or 1500
 
 local folder = nil
 local done = false
 local restoring = false
+-- True only while a saved tab is being reopened, so a tab you open in between the
+-- staggered starts still counts as new (lua/floatterm/notes).
+local reopening = false
 -- The id of the set this nvim owns and saves into, or nil until it has one.
 local current = nil
 -- Saved tabs that couldn't be reopened this time, written into the next save.
@@ -684,7 +692,7 @@ local function reopen(tab, report)
     floatterm.update(fresh, fields)
     report.opened = report.opened + 1
     table.insert(report.fresh, name_of(tab))
-    return false
+    return false, true
   end
 
   if tab.status == "needs_you" then
@@ -740,7 +748,7 @@ local function reopen(tab, report)
       end
     end,
   })
-  return true
+  return true, true
 end
 
 -- Restoring is over: from here on the set is saved as it changes.
@@ -777,6 +785,7 @@ local function open_set(set, copy)
 
   local report = new_report()
   local resumed = false
+  local queue = {}
   if #set.tabs > 0 then
     -- claudecode.nvim loads lazily; it's loaded now so its port can be passed on.
     pcall(function()
@@ -784,34 +793,68 @@ local function open_set(set, copy)
     end)
     -- Asks open last, so the tab list in their system prompt has every other tab in it
     -- (lua/floatterm/groups still puts them first in the bar).
-    local tabs, asks = {}, {}
+    local asks = {}
     for _, tab in ipairs(vim.deepcopy(set.tabs)) do
       if type(tab) == "table" then
-        table.insert(tab.ask and asks or tabs, tab)
+        table.insert(tab.ask and asks or queue, tab)
       end
     end
-    for _, tab in ipairs(vim.list_extend(tabs, asks)) do
-      local ok, result = pcall(reopen, tab, report)
-      if not ok then
-        not_reopened(report, tab, (tostring(result):gsub("^.-:%d+: ", "")))
-      elseif result then
-        resumed = true
-      end
+    vim.list_extend(queue, asks)
+  end
+
+  local claudes = 0
+  for _, tab in ipairs(queue) do
+    if tab.kind == "claude" then
+      claudes = claudes + 1
+    end
+  end
+  if M.STAGGER_MS > 0 and claudes > 1 then
+    vim.notify(
+      ("floatterm: reopening %d Claude tabs, one every %g seconds"):format(claudes, M.STAGGER_MS / 1000),
+      vim.log.levels.INFO
+    )
+  end
+
+  -- Once every tab is back: children whose parent didn't come back lose the link,
+  -- empty groups go, and the set starts saving again. Not before, or a save would
+  -- drop the tabs still waiting their turn.
+  local function done_reopening()
+    pcall(function()
+      require("floatterm.groups").tidy()
+    end)
+    finish()
+    if resumed then
+      vim.defer_fn(function()
+        notify(report)
+      end, RESUME_GRACE + 500)
+    else
+      notify(report)
     end
   end
 
-  -- Children whose parent didn't come back lose the link, and empty groups go.
-  pcall(function()
-    require("floatterm.groups").tidy()
-  end)
-  finish()
-  if resumed then
-    vim.defer_fn(function()
-      notify(report)
-    end, RESUME_GRACE + 500)
-  else
-    notify(report)
+  -- Reopens tabs in their saved order until one starts a Claude, then waits
+  -- M.STAGGER_MS before carrying on.
+  local next_tab = 1
+  local function step()
+    while next_tab <= #queue do
+      local tab = queue[next_tab]
+      next_tab = next_tab + 1
+      reopening = true
+      local ok, result, started = pcall(reopen, tab, report)
+      reopening = false
+      if not ok then
+        not_reopened(report, tab, (tostring(result):gsub("^.-:%d+: ", "")))
+      else
+        resumed = resumed or result
+        if started and M.STAGGER_MS > 0 and next_tab <= #queue then
+          vim.defer_fn(step, M.STAGGER_MS)
+          return
+        end
+      end
+    end
+    done_reopening()
   end
+  step()
 end
 
 -- "today 14:32", "28 Oct 09:10", or with the year when it isn't this one.
@@ -1004,7 +1047,7 @@ end
 -- Whether saved tabs are being reopened right now (their notes come from the save, not
 -- the "Notes on new tabs" setting).
 function M.restoring()
-  return restoring
+  return reopening
 end
 
 -- What this nvim's set is, for tests.
