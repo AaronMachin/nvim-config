@@ -59,7 +59,7 @@ cat >"$payload"
 case "$(head -c 4096 "$payload")" in
   *'"hook_event_name":"SessionStart"'* | *'"hook_event_name": "SessionStart"'*)
     look="$(cd "$(dirname "$0")" && pwd -P)/floatterm-look"
-    note="You're running in a tab of the user's nvim floating terminal. They have several tabs going and only see this one's output when they switch to it, so a turn that ends with something for them can easily be missed. When you end a turn with something they need to look at or act on (a finding, a question, something you're holding back until they say so, a failure you can't fix yourself), run $look \\\"<one short line on what it is>\\\" as your last step. It lights this tab up purple in their tab bar with that line. Not for a turn that simply finished its work. Questions still go in the decisions pane if it's on. The floatterm skill has more."
+    note="You're running in a tab of the user's nvim floating terminal. They have several tabs going and only see this one's output when they switch to it, so a turn that ends with something for them can easily be missed. Only when you are actually stuck on them (a question you need answered, something held back until they say so, something only they can do, a failure you can't fix yourself), run $look \\\"<one short line on what it is>\\\" as your last step. It lights this tab up purple in their tab bar with that line. Never for a progress update, a status report, an answer to whether something's done, or work still running in the background. Questions still go in the decisions pane if it's on. The floatterm skill has more."
     printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$note" >&3
     ;;
 esac
